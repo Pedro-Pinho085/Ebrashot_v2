@@ -374,8 +374,6 @@ menu.innerHTML = `
     <div class="sgroup"><h3>Mobile</h3>
       ${row('Simular controles mobile no PC', check('forceMobile'))}
       ${row('Sensibilidade do toque', range('touchSens', 0.2, 3, 0.05))}
-      ${row('Tiro automático (Auto-Fire)', check('autoFire'))}
-      ${row('Atraso do Auto-Fire (ms)', range('autoFireDelay', 0, 500, 10))}
       ${row('Giroscópio (mira fina)', check('gyro'))}
       ${row('Sensibilidade do giroscópio', range('gyroSens', 0.2, 3, 0.05))}
       ${row('Inverter giroscópio', check('gyroInvert'))}

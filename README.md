@@ -74,7 +74,7 @@ A navegação dos bots é gerada automaticamente a partir da geometria de cada m
 - O joystick esquerdo é dinâmico. A zona interna anda em silêncio e a borda corre.
 - O botão de tiro também mira: segure e arraste o mesmo dedo.
 - Há botões para pular, agachar, luneta, recarregar, usar, granada, loja, placar, dropar, inspecionar e menu, além de uma barra de armas.
-- O Auto-Fire (opcional, com atraso configurável em ms) e o giroscópio (opcional) ficam nas Configurações.
+- O giroscópio (opcional) fica nas Configurações.
 - O **Editor de HUD** permite arrastar, redimensionar e mudar a opacidade de cada botão. O layout fica salvo no `localStorage`.
 - Em Configurações, a opção **"Simular Controles Mobile no PC"** testa o HUD touch usando o mouse.
 
@@ -99,5 +99,4 @@ server/       WebSocket (ws): salas, loop de 64 ticks, snapshots a ~21 Hz, valid
 
 - O alvo de 60 FPS **não foi medido em celular real**. Os testes automatizados rodaram com renderização por software. O jogo baixa o DPR sozinho quando o frame passa de ~19 ms.
 - O protocolo de rede usa JSON. Funciona bem para salas de 10 jogadores, mas um protocolo binário reduziria a banda se for necessário escalar.
-- O Auto-Fire é calculado no cliente. Em salas online ele funciona, na prática, como um trigger-bot liberado para quem estiver no modo mobile.
 - O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor.

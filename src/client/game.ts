@@ -75,7 +75,6 @@ export class Game {
   private punchP = 0;
   private punchY = 0;
   private flinch = 0;
-  private autoT = 0;
   private fps = 0;
   private frames = 0;
   private fpsT = 0;
@@ -362,7 +361,6 @@ export class Game {
     const dtRaw = (now - this.last) / 1000;
     this.last = now;
     const dt = Math.min(0.1, Math.max(0, dtRaw));
-    this.updateAutoFire(dt);
     this.acc += dt;
     let n = 0;
     while (this.acc >= DT && n < 6) { this.tick(); this.acc -= DT; n++; }
@@ -662,41 +660,6 @@ export class Game {
       default: break;
     }
     void st;
-  }
-
-  private updateAutoFire(dt: number) {
-    const st = this.predicted;
-    this.input.autoFireHeld = false;
-    if (!this.settings.autoFire || !this.input.mobile || !st || !st.alive || !this.snap) { this.autoT = 0; return; }
-    const def = WEAPONS[st.weapon];
-    if (def.slot > 1) { this.autoT = 0; return; }
-    const o = { x: st.pos.x, y: st.pos.y + eyeHeight(st.duck), z: st.pos.z };
-    const d = dirFromAngles(this.input.yaw, this.input.pitch);
-    const wall = this.world.raycast(o, d, 200);
-    const maxT = wall ? wall.t : 200;
-    let on = false;
-    for (const pn of this.snap.players) {
-      if (!pn.a || this.isFriend(pn) || pn.id === this.snap.you) continue;
-      const r = this.interp(pn.id);
-      if (!r) continue;
-      const h = hitTestPlayer(o, d, maxT, { x: r.pos.x, y: r.pos.y, z: r.pos.z, yaw: r.yaw, duck: r.duck });
-      if (h && !this.smokeBetween(o, { x: o.x + d.x * h.t, y: o.y + d.y * h.t, z: o.z + d.z * h.t })) { on = true; break; }
-    }
-    this.autoT = on ? this.autoT + dt : 0;
-    this.input.autoFireHeld = on && this.autoT * 1000 >= this.settings.autoFireDelay;
-  }
-
-  private smokeBetween(a: V3, b: V3) {
-    if (!this.snap) return false;
-    for (const s of this.snap.sm) {
-      if (s.age < 0.6) continue;
-      const c = { x: s.x, y: s.y + 1.6, z: s.z };
-      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-      const L2 = dx * dx + dy * dy + dz * dz || 1;
-      const t = clamp(((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) / L2, 0, 1);
-      if ((a.x + dx * t - c.x) ** 2 + ((a.y + dy * t - c.y) * 1.3) ** 2 + (a.z + dz * t - c.z) ** 2 < 3.9 * 3.9) return true;
-    }
-    return false;
   }
 
   // ---------------------------------------------------------------- eventos

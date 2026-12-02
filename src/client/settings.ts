@@ -25,8 +25,6 @@ export interface Settings extends GfxCore {
   touchSens: number;
   fov: number; // FOV vertical
   volume: number;
-  autoFire: boolean;
-  autoFireDelay: number; // ms
   gyro: boolean;
   gyroSens: number;
   gyroInvert: boolean;
@@ -86,8 +84,6 @@ export const DEFAULT_SETTINGS: Settings = {
   touchSens: 1.0,
   fov: 74,
   volume: 0.7,
-  autoFire: false,
-  autoFireDelay: 120,
   gyro: false,
   gyroSens: 1.0,
   gyroInvert: false,

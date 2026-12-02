@@ -57,7 +57,7 @@ export interface Cmd {
   btn: number;
   wpn: WeaponId | '';
   rt: number; // tick de renderização do cliente (lag compensation)
-  as: boolean; // auto-semi (mobile/auto-fire): pistolas disparam segurando
+  as: boolean; // auto-semi (mobile): pistolas disparam segurando
 }
 
 export type Intent =

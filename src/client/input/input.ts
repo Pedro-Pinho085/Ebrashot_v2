@@ -40,7 +40,6 @@ export class Input {
   private tapped = new Set<ControlId>();
   private layout: Layout;
   private els = new Map<ControlId, HTMLDivElement>();
-  autoFireHeld = false;
   private gyroOn = false;
   private disposers: (() => void)[] = [];
 
@@ -191,7 +190,7 @@ export class Input {
           if (m < 0.62) btn |= BTN_WALK; // zona interna: andar silencioso
         }
       }
-      if (this.fireTouches.size > 0 || this.autoFireHeld) btn |= BTN_FIRE;
+      if (this.fireTouches.size > 0) btn |= BTN_FIRE;
       if (this.held.has('crouch')) btn |= BTN_CROUCH;
       if (this.held.has('use')) btn |= BTN_USE;
       if (this.held.has('walk')) btn |= BTN_WALK;
@@ -201,7 +200,7 @@ export class Input {
       if (this.tapped.has('drop')) btn |= BTN_DROP;
       if (this.tapped.has('use')) btn |= BTN_USE;
       this.tapped.clear();
-    } else if (this.autoFireHeld) btn |= BTN_FIRE;
+    }
     btn |= this.edgeBtn;
     this.edgeBtn = 0;
     const wpn = this.wantWeapon;
@@ -210,7 +209,7 @@ export class Input {
     const def = st ? WEAPONS[st.weapon] : null;
     return {
       seq, yaw: this.yaw, pitch: this.pitch, mx: clamp(mx, -1, 1), mz: clamp(mz, -1, 1), btn, wpn, rt,
-      as: (this.mobile || this.autoFireHeld) && !!def && !def.auto && def.slot <= 1,
+      as: this.mobile && !!def && !def.auto && def.slot <= 1,
     };
   }
 
