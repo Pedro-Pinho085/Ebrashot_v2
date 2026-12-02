@@ -576,3 +576,36 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .he-title { font-family: var(--cond); font-weight: 700; font-size: 18px; letter-spacing: 1px; text-transform: uppercase; } .he-title small { display: block; font-family: 'Barlow', system-ui, sans-serif; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
 .he-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .he-panel label { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
+
+/* ---------- escolha de modo e mapa (tela Jogar) */
+.pick { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.pick-h { font-family: var(--cond); font-size: 14px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+.modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.mode-chip { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; background: var(--panel); }
+.mode-chip b { font-family: var(--cond); font-size: 19px; letter-spacing: 1px; }
+.mode-chip small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.mode-chip.sel { outline: 2px solid var(--go-hi); outline-offset: -2px; background: var(--panel-2); }
+.maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.maps .map-tile { position: relative; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; }
+.maps .map-tile .map-art { height: 74px; }
+.maps .map-tile .mt-desc { display: block; padding: 0 10px 8px; color: var(--muted); font-size: 11px; line-height: 1.3; }
+.maps .map-tile .mt-check { display: none; }
+.maps .map-tile.sel { outline: 2px solid var(--go-hi); outline-offset: -2px; }
+.maps .map-tile.sel .mt-check { display: grid; }
+@media (max-width: 760px), (max-height: 520px) {
+  .modes { grid-template-columns: repeat(3, 1fr); }
+  .mode-chip small { display: none; }
+  .maps { grid-template-columns: repeat(3, 1fr); }
+  .maps .map-tile .map-art { height: 40px; }
+  .maps .map-tile .mt-desc { display: none; }
+}
+.sb-ffa { padding: 0 4px 8px; }
+.sb-ffa table { width: 100%; }
+.sb-ffa td.nm { white-space: nowrap; }
+/* tela Jogar mais compacta: modos em 3 colunas e mapas em 6 em telas largas */
+@media (min-width: 1000px) {
+  .modes { grid-template-columns: repeat(3, 1fr); }
+  .maps { grid-template-columns: repeat(6, 1fr); }
+  .maps .map-tile .map-art { height: 52px; }
+  .mode-chip { padding: 8px 10px; }
+}

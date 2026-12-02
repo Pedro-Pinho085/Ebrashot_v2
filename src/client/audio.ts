@@ -363,7 +363,12 @@ export class GameAudio {
         this.burst(dst, 'bandpass', rnd(550, 750), 2.2, v * 1.1, 0.001, 0.07);
         this.burst(dst, 'bandpass', 900, 2, v * 0.5, 0.001, 0.05, undefined, toe);
         break;
-      case 'tile': case 'stone': case 'plaster': case 'brick':
+      case 'snow':
+        // neve: compressão abafada + estalos curtos
+        this.burst(dst, 'lowpass', rnd(500, 700), 0.9, v * 1.0, 0.012, 0.12);
+        for (let i = 0; i < 6; i++) this.burst(dst, 'bandpass', rnd(1800, 3200), 2, v * 0.12, 0.0005, 0.012, undefined, rnd(0.01, 0.1));
+        break;
+      case 'tile': case 'stone': case 'plaster': case 'brick': case 'concrete':
         this.burst(dst, 'bandpass', rnd(1800, 2400), 1.5, v, 0.0008, 0.035);
         this.burst(dst, 'lowpass', 450, 1, v * 0.6, 0.002, 0.06);
         this.burst(dst, 'bandpass', rnd(2400, 3000), 1.8, v * 0.55, 0.0008, 0.03, undefined, toe);

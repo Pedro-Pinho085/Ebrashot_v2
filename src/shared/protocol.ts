@@ -3,6 +3,8 @@ import type { V3 } from './math';
 import type { Mat } from './map';
 import type { Cmd, PlayerState } from './player';
 import type { BuyItemId, GrenadeId, WeaponId } from './weapons';
+import type { MapId } from './maps';
+import type { ModeId } from './modes';
 
 export type Phase = 'freeze' | 'live' | 'post' | 'over';
 
@@ -14,7 +16,7 @@ export interface PlayerNet {
   k: number; d: number; as: number; c4: boolean; sp: boolean; ping: number;
 }
 
-export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number }
+export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number }
 
 export interface GrenadeNet { id: number; g: GrenadeId; x: number; y: number; z: number }
 export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number }
@@ -27,7 +29,7 @@ export interface BombNet {
 }
 
 export interface RoundNet {
-  phase: Phase; left: number; round: number; sT: number; sCT: number; buyLeft: number; maxRounds: number;
+  phase: Phase; left: number; round: number; sT: number; sCT: number; buyLeft: number; maxRounds: number; mode: ModeId; map: MapId;
 }
 
 export type GameEvent =
@@ -53,7 +55,7 @@ export type GameEvent =
   | { e: 'roundStart'; round: number }
   | { e: 'live' }
   | { e: 'roundEnd'; win: Team; reason: string }
-  | { e: 'matchEnd'; win: Team | 'draw' }
+  | { e: 'matchEnd'; win: Team | 'draw'; best?: string }
   | { e: 'halftime' }
   | { e: 'msg'; text: string }
   | { e: 'buy'; ok: boolean; item: BuyItemId; reason?: string }
@@ -86,8 +88,10 @@ export type RoomStatus = 'lobby' | 'playing';
 export interface SquadConfig {
   botsPerTeam: number; // 0..5 (0 = sem bots, ideal para 1v1 / 5v5 fechado)
   difficulty: number; // 0..3
-  maxRounds: number; // 8 | 16 | 24
+  maxRounds: number; // 8 | 16 | 24 (só vale no Competitivo; os outros modos usam o próprio limite)
   isPrivate: boolean;
+  mode: ModeId;
+  map: MapId;
 }
 
 export interface SquadMember {
@@ -116,12 +120,14 @@ export interface PublicRoomInfo {
   players: number;
   humans: number;
   max: number;
+  mode: ModeId;
+  map: MapId;
 }
 
 // --- mensagens de rede
 export type ClientMsg =
   | { t: 'list' }
-  | { t: 'join'; room: string; name: string; team?: SquadTeam; bots?: number; diff?: number }
+  | { t: 'join'; room: string; name: string; team?: SquadTeam; bots?: number; diff?: number; mode?: ModeId; map?: MapId; rounds?: number }
   | { t: 'create_squad'; name: string; title?: string; cfg?: Partial<SquadConfig> }
   | { t: 'join_squad'; code: string; name: string }
   | { t: 'squad_team'; team: SquadTeam }
@@ -137,9 +143,9 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }
-  | { t: 'welcome'; id: number; room: string; code?: string }
+  | { t: 'welcome'; id: number; room: string; code?: string; mode: ModeId; map: MapId }
   | { t: 'squad'; s: SquadState }
-  | { t: 'started'; id: number; code: string; room: string }
+  | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId }
   | { t: 'kicked'; reason: string }
   | { t: 'snap'; s: Snapshot }
   | { t: 'pong'; ts: number }

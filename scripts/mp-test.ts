@@ -16,7 +16,7 @@ class TestClient {
   snaps: Snapshot[] = [];
   chats: { from: string; text: string }[] = [];
   errors: string[] = [];
-  started: { id: number; code: string; room: string } | null = null;
+  started: { id: number; code: string; room: string; mode: string; map: string } | null = null;
   rooms: any[] | null = null;
   kicked: string | null = null;
   private waiters: ((m: ServerMsg) => boolean)[] = [];
@@ -29,7 +29,7 @@ class TestClient {
       else if (m.t === 'snap') this.snaps.push(m.s);
       else if (m.t === 'chat') this.chats.push({ from: m.from, text: m.text });
       else if (m.t === 'error') this.errors.push(m.msg);
-      else if (m.t === 'started') this.started = { id: m.id, code: m.code, room: m.room };
+      else if (m.t === 'started') this.started = { id: m.id, code: m.code, room: m.room, mode: m.mode, map: m.map };
       else if (m.t === 'rooms') this.rooms = m.rooms;
       else if (m.t === 'kicked') this.kicked = m.reason;
       this.waiters = this.waiters.filter((fn) => !fn(m));
@@ -177,6 +177,30 @@ class TestClient {
   assert.equal(migrated.hostId, migrated.you, 'Vice deve virar líder após o dono sair');
   console.log('8) Migração automática de líder OK (Vice assumiu o squad', migrated.code, ')');
   d2.close();
+
+  // ------------------------------------------------------------------ 4. Squad com modo e mapa escolhidos
+  const w1 = await TestClient.connect();
+  const w1SqP = w1.waitFor('squad');
+  w1.send({ t: 'create_squad', name: 'Wing', cfg: { mode: 'wingman', map: 'vila', isPrivate: true } });
+  const w1Sq = (await w1SqP).s;
+  assert.equal(w1Sq.cfg.mode, 'wingman', 'Modo do squad deve ser wingman');
+  assert.equal(w1Sq.cfg.map, 'vila', 'Mapa do squad deve ser vila');
+  assert.equal(w1Sq.max, 4, 'Wingman deve limitar o squad a 4 humanos');
+  // valores inválidos são ignorados e o líder pode trocar o mapa
+  const badP = w1.waitFor('squad', (m) => m.s.cfg.map === 'gelo');
+  w1.send({ t: 'squad_cfg', cfg: { mode: 'xpto' as never, map: 'gelo' } });
+  assert.equal((await badP).s.cfg.mode, 'wingman', 'Modo inválido não deve sobrescrever o atual');
+  const wStartP = w1.waitFor('started');
+  w1.send({ t: 'squad_start' });
+  const wSt = await wStartP;
+  assert.equal(wSt.mode, 'wingman', 'started deve informar o modo');
+  assert.equal(wSt.map, 'gelo', 'started deve informar o mapa');
+  const wSnap = (await w1.waitFor('snap')).s;
+  assert.equal(wSnap.round.mode, 'wingman', 'A partida deve rodar em wingman');
+  assert.equal(wSnap.round.map, 'gelo', 'A partida deve rodar no mapa gelo');
+  assert.equal(wSnap.players.length, 4, `Wingman deve ter 2v2, obteve ${wSnap.players.length} jogadores`);
+  console.log('9) Squad em Wingman/Gelo OK:', wSnap.players.length, 'jogadores, máx', w1Sq.max, 'humanos');
+  w1.close();
 
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);

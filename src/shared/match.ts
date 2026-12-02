@@ -5,7 +5,9 @@ import {
   REWARD_WIN_DEFUSE, REWARD_WIN_ELIM, REWARD_WIN_TIME, ROUND_TIME, START_MONEY, TICK_RATE, type Team, otherTeam,
 } from './constants';
 import { type GrenadeProj, stepGrenade } from './grenades';
-import { type MapData, buildMap, inRect } from './map';
+import { type MapData, inRect, rectCenter } from './map';
+import { type MapId, buildMap, ensureNav } from './maps';
+import { ARMS_RACE, DM_PRIMARIES, MODES, type ModeDef, type ModeId, RETAKE_CARDS } from './modes';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
 import {
@@ -40,6 +42,14 @@ export interface ServerPlayer extends PlayerState {
   spottedUntil: number;
   ping: number;
   events: GameEvent[];
+  /** momento em que nasceu (compra livre no mata-mata) */
+  spawnTime: number;
+  /** renascimento agendado (modos sem rounds) */
+  respawnAt: number;
+  /** nível na Corrida Armamentista */
+  level: number;
+  /** proteção ao renascer */
+  protectUntil: number;
 }
 
 export interface Smoke { id: number; pos: V3; age: number; life: number }
@@ -52,12 +62,15 @@ export interface MatchOptions {
   difficulty: number; // 0..3
   maxRounds?: number;
   freezeTime?: number;
+  mode?: ModeId;
+  map?: MapId;
 }
 
 const BOT_NAMES = ['Raio', 'Vulto', 'Cacto', 'Duna', 'Faísca', 'Tigre', 'Coruja', 'Bala', 'Neblina', 'Granito', 'Sombra', 'Trovão', 'Lince', 'Brasa', 'Areia', 'Pedra'];
 
 export class Match {
   map: MapData;
+  mode: ModeDef;
   world: World;
   nav: Nav;
   players = new Map<number, ServerPlayer>();
@@ -87,11 +100,13 @@ export class Match {
   private overT = 0;
 
   constructor(public opts: MatchOptions) {
-    this.map = buildMap();
+    this.mode = MODES[opts.mode ?? 'competitive'] ?? MODES.competitive;
+    this.map = buildMap(opts.map ?? 'sahel');
     this.world = new World(this.map);
+    ensureNav(this.map, this.world);
     this.nav = new Nav(this.map.nav, this.world);
-    this.maxRounds = opts.maxRounds ?? MAX_ROUNDS;
-    this.freezeTime = opts.freezeTime ?? FREEZE_TIME;
+    this.maxRounds = this.mode.respawn ? 1 : opts.maxRounds ?? this.mode.maxRounds ?? MAX_ROUNDS;
+    this.freezeTime = opts.freezeTime ?? this.mode.freeze ?? FREEZE_TIME;
   }
 
   // ------------------------------------------------------------ jogadores
@@ -101,16 +116,17 @@ export class Match {
     const tCount = this.teamPlayers('T').length, ctCount = this.teamPlayers('CT').length;
     const tm: Team = team ?? (tCount <= ctCount ? 'T' : 'CT');
     const p: ServerPlayer = Object.assign(base, {
-      name: name.slice(0, 16) || 'Jogador', team: tm, isBot, money: START_MONEY, hp: 100, armor: 0, helmet: false, kit: false,
+      name: name.slice(0, 16) || 'Jogador', team: tm, isBot, money: this.mode.startMoney, hp: 100, armor: 0, helmet: false, kit: false,
       kills: 0, deaths: 0, assists: 0, queue: [], lastSeq: 0, lastCmd: emptyCmd(), brain: null as BotBrain | null,
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
+      spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
     this.giveDefaults(p, true);
     if (this.round === 0) { /* primeira rodada ainda vai começar */ }
     else if (this.phase === 'freeze') this.spawn(p);
-    else { p.alive = false; p.hp = 0; }
+    else { p.alive = false; p.hp = 0; if (this.mode.respawn) p.respawnAt = this.time + 1; }
     this.broadcast({ e: 'join', id, name: p.name, team: tm });
     return p;
   }
@@ -125,10 +141,16 @@ export class Match {
 
   teamPlayers(t: Team) { return [...this.players.values()].filter((p) => p.team === t); }
 
+  /** São inimigos? (no mata-mata todos são inimigos de todos) */
+  isEnemy(a: ServerPlayer, b: ServerPlayer) { return a.id !== b.id && (this.mode.ffa || a.team !== b.team); }
+  /** O jogador p é inimigo do dono de uma granada/fogo? */
+  private hostileTo(p: ServerPlayer, ownerId: number, ownerTeam: Team) { return this.mode.ffa ? p.id !== ownerId : p.team !== ownerTeam; }
+  private teamTarget(t: Team) { return (t === 'T' ? this.mode.tSize : this.mode.ctSize) ?? this.opts.botsPerTeam; }
+
   /** Mantém cada time com `botsPerTeam` jogadores no mínimo, usando bots. */
   balanceBots() {
-    const target = this.opts.botsPerTeam;
     for (const t of ['T', 'CT'] as Team[]) {
+      const target = this.teamTarget(t);
       let list = this.teamPlayers(t);
       while (list.length < target) { this.addPlayer(this.botName(), true, t); list = this.teamPlayers(t); }
       while (list.length > target) {
@@ -168,20 +190,86 @@ export class Match {
     }
   }
 
-  private spawn(p: ServerPlayer) {
-    const spawns = this.map.spawns[p.team];
+  /** Ponto de nascimento: spawn do time, perto do bombsite (TR na Retomada) ou aleatório e longe dos inimigos. */
+  private spawnPoint(p: ServerPlayer): { pos: V3; yaw: number } {
     const used = [...this.players.values()].filter((o) => o !== p && o.alive).map((o) => o.pos);
+    const free = (s: V3) => !used.some((u) => Math.hypot(u.x - s.x, u.z - s.z) < 1.2);
+    const nodes = this.map.nav.nodes;
+    const toward = (from: V3, to: V3) => Math.atan2(-(to.x - from.x), -(to.z - from.z));
+    if (this.mode.respawn && nodes.length) {
+      const enemies = [...this.players.values()].filter((o) => o.alive && this.isEnemy(p, o));
+      let best = nodes[0], bestScore = -Infinity;
+      for (let i = 0; i < 14; i++) {
+        const n = nodes[Math.floor(Math.random() * nodes.length)];
+        if (!free(n)) continue;
+        let score = Math.min(60, ...enemies.map((e) => Math.hypot(e.pos.x - n.x, e.pos.z - n.z)));
+        if (enemies.some((e) => this.world.los({ x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z }, { x: n.x, y: n.y + 1.6, z: n.z }))) score -= 40;
+        score += Math.random() * 6;
+        if (score > bestScore) { bestScore = score; best = n; }
+      }
+      return { pos: { ...best }, yaw: toward(best, rectCenter(this.map.bounds)) };
+    }
+    if (this.mode.retake && p.team === 'T' && this.bomb.site && nodes.length) {
+      const c = this.bomb.pos;
+      const cand = nodes.filter((n) => Math.hypot(n.x - c.x, n.z - c.z) < 14 && free(n) && Math.hypot(n.x - c.x, n.z - c.z) > 2);
+      const pick = cand.length ? cand[Math.floor(Math.random() * cand.length)] : nodes[this.map.plantNodes[this.bomb.site as 'A' | 'B'][0]];
+      return { pos: { ...pick }, yaw: toward(pick, rectCenter(this.map.spawnZones.CT)) };
+    }
+    const spawns = this.map.spawns[p.team];
     let sp = spawns[0];
-    for (const s of spawns) { if (!used.some((u) => Math.hypot(u.x - s.x, u.z - s.z) < 1)) { sp = s; break; } }
-    p.pos = { x: sp.x, y: 0.01, z: sp.z };
+    for (const s of spawns) { if (free(s)) { sp = s; break; } }
+    return { pos: { ...sp }, yaw: this.map.spawnYaw[p.team] };
+  }
+
+  private spawn(p: ServerPlayer) {
+    const { pos, yaw } = this.spawnPoint(p);
+    p.pos = { x: pos.x, y: pos.y + 0.01, z: pos.z };
     p.vel = { x: 0, y: 0, z: 0 };
     p.alive = true; p.hp = 100; p.duck = 0; p.onGround = true; p.busy = false; p.frozen = this.phase === 'freeze';
-    p.yaw = p.team === 'T' ? 0 : Math.PI; p.pitch = 0;
+    p.yaw = yaw; p.pitch = 0;
+    p.spawnTime = this.time; p.respawnAt = 0; p.protectUntil = this.time + this.mode.protect;
+    this.applyLoadout(p);
+    p.brain?.onSpawn(this, p);
     p.plantT = 0; p.defuseT = 0; p.flashEnd = 0; p.dmgFrom.clear(); p.burnAcc = 0;
     p.scope = 0; p.rescope = 0; p.reloadT = 0; p.throwT = 0; p.recoilIdx = 0; p.shotInacc = 0; p.nextFireT = 0; p.deployT = 0;
     // refil de munição de reserva ao spawnar (CS mantém o pente; damos reserva cheia)
     for (const s of [p.inv.primary, p.inv.secondary]) if (s) s.res = Math.max(s.res, WEAPONS[s.id].reserve);
     switchWeapon(p, bestWeapon(p)); p.deployT = 0;
+  }
+
+  /** Equipamento que o modo dá ao nascer. */
+  private applyLoadout(p: ServerPlayer) {
+    const m = this.mode;
+    if (m.id === 'armsrace') {
+      const w = ARMS_RACE[Math.min(p.level, ARMS_RACE.length - 1)];
+      p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
+      if (w !== 'knife') {
+        const def = WEAPONS[w];
+        p.inv[def.slot === 0 ? 'primary' : 'secondary'] = { id: w, mag: def.mag, res: def.reserve };
+      }
+    } else if (m.id === 'deathmatch') {
+      if (!p.inv.primary) {
+        const w = DM_PRIMARIES[Math.floor(Math.random() * DM_PRIMARIES.length)];
+        p.inv.primary = { id: w, mag: WEAPONS[w].mag, res: WEAPONS[w].reserve };
+      }
+      p.inv.nades = emptyNades(); p.inv.c4 = false;
+    }
+    if (m.freeArmor) { p.armor = 100; p.helmet = true; }
+    if (m.freeKit && p.team === 'CT') p.kit = true;
+    for (const s of [p.inv.primary, p.inv.secondary]) if (s) { s.res = Math.max(s.res, WEAPONS[s.id].reserve); }
+  }
+
+  /** Carta de equipamento da Retomada. */
+  private retakeCard(p: ServerPlayer) {
+    const card = RETAKE_CARDS[Math.floor(Math.random() * RETAKE_CARDS.length)];
+    p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
+    const fix = (w: WeaponId): WeaponId => (w === 'glock' || w === 'usp' ? (p.team === 'T' ? 'glock' : 'usp') : w === 'ak47' || w === 'm4a1' ? (p.team === 'T' ? 'ak47' : 'm4a1') : w);
+    if (card.primary) { const w = fix(card.primary); p.inv.primary = { id: w, mag: WEAPONS[w].mag, res: WEAPONS[w].reserve }; }
+    const sw = fix(card.secondary);
+    p.inv.secondary = { id: sw, mag: WEAPONS[sw].mag, res: WEAPONS[sw].reserve };
+    for (const g of card.nades) p.inv.nades[g] = 1;
+    p.armor = 100; p.helmet = card.primary !== null;
+    p.kit = p.team === 'CT' && Math.random() < 0.5;
   }
 
   // ------------------------------------------------------------ rounds
@@ -194,15 +282,24 @@ export class Match {
     this.roundElapsed = 0;
     this.grenades = []; this.decoys = []; this.smokes = []; this.fires = []; this.items = []; this.noises = [];
     this.bomb = { st: 'none', pos: { x: 0, y: 0, z: 0 }, site: '', left: 0, carrier: 0, defuser: 0, itemId: 0 };
-    this.plan.site = Math.random() < 0.5 ? 'A' : 'B';
+    const sites = this.mode.sites;
+    this.plan.site = sites[Math.floor(Math.random() * sites.length)];
+    if (this.mode.retake) {
+      // a C4 já começa plantada num ponto do bombsite sorteado
+      const nodes = this.map.plantNodes[this.plan.site];
+      const n = this.map.nav.nodes[nodes[Math.floor(Math.random() * nodes.length)]] ?? this.map.siteCenters[this.plan.site];
+      this.bomb = { st: 'planted', pos: { x: n.x, y: n.y, z: n.z }, site: this.plan.site, left: BOMB_TIMER, carrier: 0, defuser: 0, itemId: 0 };
+    }
     for (const p of this.players.values()) {
-      if (!p.alive) this.giveDefaults(p, true);
+      if (!p.alive || this.mode.retake || this.mode.respawn) this.giveDefaults(p, true);
       else this.giveDefaults(p, false);
       p.inv.c4 = false;
+      if (this.mode.respawn) { p.level = this.round === 1 ? 0 : p.level; }
       this.spawn(p);
+      if (this.mode.retake) this.retakeCard(p);
     }
     const ts = this.teamPlayers('T');
-    if (ts.length) {
+    if (this.mode.bomb && !this.mode.retake && ts.length) {
       const c = ts[Math.floor(Math.random() * ts.length)];
       c.inv.c4 = true; this.bomb.st = 'carried'; this.bomb.carrier = c.id;
     }
@@ -210,7 +307,7 @@ export class Match {
     for (const p of this.players.values()) {
       if (p.brain) {
         p.brain.onRoundStart(this, p, p.team === 'CT' ? ctIdx++ : 0);
-        botBuy(this, p);
+        if (this.mode.buy === 'econ') botBuy(this, p);
       }
     }
     this.broadcast({ e: 'roundStart', round: this.round });
@@ -228,6 +325,7 @@ export class Match {
     const lossReward = LOSS_BONUS[this.lossStreak[lose] - 1];
     const planted = this.bomb.st === 'planted' || this.bomb.st === 'exploded' || this.bomb.st === 'defused';
     for (const p of this.players.values()) {
+      if (this.mode.buy !== 'econ') break;
       if (p.team === win) this.addMoney(p, winReward, 'Vitória no round');
       else {
         let amt = lossReward;
@@ -249,9 +347,9 @@ export class Match {
       this.broadcast({ e: 'matchEnd', win });
       return;
     }
-    if (this.round === half) {
+    if (this.round === half && this.mode.halftime) {
       for (const p of this.players.values()) {
-        p.team = otherTeam(p.team); p.money = START_MONEY; p.alive = false; // força reset de inventário
+        p.team = otherTeam(p.team); p.money = this.mode.startMoney; p.alive = false; // força reset de inventário
       }
       const s = this.score.T; this.score.T = this.score.CT; this.score.CT = s;
       this.lossStreak = { T: 0, CT: 0 };
@@ -260,21 +358,36 @@ export class Match {
     this.startRound();
   }
 
+  /** Fim dos modos sem rounds: vence o time com mais abates (ou o jogador, no mata-mata). */
+  private endTimedMatch(winner?: ServerPlayer) {
+    if (this.phase === 'over') return;
+    const list = [...this.players.values()];
+    const top = winner ?? list.slice().sort((a, b) => (b.level - a.level) || (b.kills - a.kills) || (a.deaths - b.deaths))[0];
+    let win: Team | 'draw' = 'draw';
+    if (winner) win = winner.team;
+    else if (!this.mode.ffa) win = this.score.T > this.score.CT ? 'T' : this.score.CT > this.score.T ? 'CT' : 'draw';
+    this.phase = 'over'; this.overT = 10;
+    for (const p of list) { p.busy = false; p.frozen = true; }
+    this.broadcast({ e: 'matchEnd', win, best: top?.name });
+  }
+
   private resetMatch() {
     this.score = { T: 0, CT: 0 }; this.lossStreak = { T: 0, CT: 0 }; this.round = 0;
-    for (const p of this.players.values()) { p.money = START_MONEY; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; }
+    for (const p of this.players.values()) { p.money = this.mode.startMoney; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; p.level = 0; p.respawnAt = 0; }
     this.startRound();
   }
 
   addMoney(p: ServerPlayer, amt: number, why: string) {
     if (!amt) return;
-    p.money = clamp(p.money + amt, 0, MAX_MONEY);
+    p.money = clamp(p.money + amt, 0, this.mode.maxMoney ?? MAX_MONEY);
     this.toPlayer(p, { e: 'money', id: p.id, amount: amt, why });
   }
 
   canBuy(p: ServerPlayer) {
+    if (this.mode.buy === 'none' || this.phase === 'over') return false;
+    if (this.mode.buy === 'free') return p.alive && this.time - p.spawnTime < 15;
     return p.alive && inRect(this.map.buyZones[p.team], p.pos.x, p.pos.z) &&
-      (this.phase === 'freeze' || (this.phase === 'live' && this.roundElapsed < BUY_TIME));
+      (this.phase === 'freeze' || (this.phase === 'live' && this.roundElapsed < this.mode.buyTime));
   }
 
   buy(id: number, item: BuyItemId): boolean {
@@ -282,7 +395,9 @@ export class Match {
     if (!p) return false;
     const fail = (reason: string) => { this.toPlayer(p, { e: 'buy', ok: false, item, reason }); return false; };
     if (!this.canBuy(p)) return fail('Fora da zona/tempo de compra');
-    const price = priceFor(item, p.team, p.armor, p.helmet);
+    const free = this.mode.buy === 'free';
+    if (free && (item === 'kit' || item === 'zeus' || (item in WEAPONS && WEAPONS[item as WeaponId].slot === 3))) return fail('Indisponível neste modo');
+    const price = free ? 0 : priceFor(item, p.team, p.armor, p.helmet);
     if (p.money < price) return fail('Dinheiro insuficiente');
     if (item === 'vest') { if (p.armor >= 100) return fail('Colete já está completo'); p.armor = 100; }
     else if (item === 'vesthelm') { if (p.armor >= 100 && p.helmet) return fail('Já equipado'); p.armor = 100; p.helmet = true; }
@@ -320,12 +435,17 @@ export class Match {
     if (this.phase === 'freeze') {
       this.phaseLeft -= DT;
       if (this.phaseLeft <= 0) {
-        this.phase = 'live'; this.phaseLeft = ROUND_TIME; this.roundElapsed = 0;
+        this.phase = 'live'; this.phaseLeft = this.mode.respawn ? this.mode.timeLimit : this.mode.roundTime; this.roundElapsed = 0;
         for (const p of this.players.values()) p.frozen = false;
         this.broadcast({ e: 'live' });
       }
     } else if (this.phase === 'live') {
       this.roundElapsed += DT;
+      if (this.mode.respawn) {
+        for (const p of this.players.values()) {
+          if (!p.alive && p.respawnAt > 0 && this.time >= p.respawnAt) { this.giveDefaults(p, true); this.spawn(p); }
+        }
+      }
     }
 
     for (const p of this.players.values()) {
@@ -356,6 +476,11 @@ export class Match {
   }
 
   private checkRound() {
+    if (this.mode.respawn) {
+      this.phaseLeft -= DT;
+      if (this.phaseLeft <= 0) this.endTimedMatch();
+      return;
+    }
     const alive = (t: Team) => this.teamPlayers(t).filter((p) => p.alive).length;
     const nT = this.teamPlayers('T').length, nCT = this.teamPlayers('CT').length;
     const aT = alive('T'), aCT = alive('CT');
@@ -416,8 +541,7 @@ export class Match {
   }
 
   siteAt(pos: V3): 'A' | 'B' | null {
-    if (inRect(this.map.sites.A, pos.x, pos.z)) return 'A';
-    if (inRect(this.map.sites.B, pos.x, pos.z)) return 'B';
+    for (const s of this.mode.sites) if (inRect(this.map.sites[s], pos.x, pos.z)) return s;
     return null;
   }
 
@@ -454,7 +578,7 @@ export class Match {
   // ------------------------------------------------------------ combate
   private handleIntent(p: ServerPlayer, i: Intent, cmd: Cmd) {
     switch (i.type) {
-      case 'shot': this.processShot(p, i.origin, i.dir, i.weapon, cmd.rt, i.pellet ?? 0); break;
+      case 'shot': p.protectUntil = 0; this.processShot(p, i.origin, i.dir, i.weapon, cmd.rt, i.pellet ?? 0); break;
       case 'melee': this.processMelee(p, i.origin, i.dir, i.heavy); break;
       case 'throw': {
         this.grenades.push({ id: this.nextEnt++, g: i.g, owner: p.id, team: p.team, pos: { ...i.origin }, vel: { ...i.vel }, age: 0, floorHit: false });
@@ -493,7 +617,7 @@ export class Match {
     const hits: { t: number; group: number; id: number }[] = [];
     for (const [id, pose] of poses) {
       const v = this.players.get(id)!;
-      if (v.team === p.team) continue;
+      if (!this.isEnemy(p, v)) continue;
       const h = hitTestPlayer(origin, dir, def.range, pose);
       if (h) hits.push({ ...h, id });
     }
@@ -541,7 +665,7 @@ export class Match {
     const maxT = wallHit ? wallHit.t : range;
     let best: { t: number; group: number; v: ServerPlayer } | null = null;
     for (const v of this.players.values()) {
-      if (!v.alive || v.id === p.id || v.team === p.team) continue;
+      if (!v.alive || !this.isEnemy(p, v)) continue;
       const h = hitTestPlayer(origin, dir, maxT, { x: v.pos.x, y: v.pos.y, z: v.pos.z, yaw: v.yaw, duck: v.duck });
       if (h && (!best || h.t < best.t)) best = { ...h, v };
     }
@@ -561,6 +685,7 @@ export class Match {
 
   damage(v: ServerPlayer, att: ServerPlayer | null, amount: number, armorPen: number, hg: number, w: WeaponId | 'bomb' | 'world', wallbang: boolean, pos: V3, _scale = 1) {
     if (!v.alive || this.phase === 'over') return;
+    if (this.time < v.protectUntil) return; // proteção ao renascer
     let hp = amount;
     let armored = false;
     if (v.armor > 0 && hg !== HG_LEGS && (hg !== HG_HEAD || v.helmet)) {
@@ -581,18 +706,37 @@ export class Match {
     if (!v.alive) return;
     v.alive = false; v.hp = 0; v.deaths++; v.busy = false; v.plantT = 0;
     if (this.bomb.defuser === v.id) { this.bomb.defuser = 0; v.defuseT = 0; }
-    this.dropAll(v);
+    if (this.mode.respawn) {
+      // sem drop de armas nos modos com renascimento
+      if (v.inv.c4) this.dropWeapon(v, 'c4');
+      v.inv.primary = null; v.inv.secondary = null; v.inv.nades = emptyNades(); v.inv.zeus = 0;
+      v.respawnAt = this.time + this.mode.respawnDelay;
+    } else this.dropAll(v);
+    let arWin = false;
     if (k && k !== v) {
-      if (k.team !== v.team) {
+      if (this.isEnemy(k, v)) {
         k.kills++;
-        const reward = w === 'bomb' || w === 'world' ? 0 : WEAPONS[w].killReward;
-        this.addMoney(k, reward, `Eliminação (${w === 'bomb' || w === 'world' ? '' : WEAPONS[w].name})`);
-      } else { k.kills--; this.addMoney(k, -300, 'Fogo amigo'); }
+        if (this.mode.respawn && !this.mode.ffa) this.score[k.team]++;
+        if (this.mode.buy === 'econ') {
+          const reward = w === 'bomb' || w === 'world' ? 0 : WEAPONS[w].killReward;
+          this.addMoney(k, reward, `Eliminação (${w === 'bomb' || w === 'world' ? '' : WEAPONS[w].name})`);
+        }
+        if (this.mode.id === 'armsrace' && k.alive) {
+          if (k.level >= ARMS_RACE.length - 1 && w === 'knife') arWin = true;
+          else if (k.level < ARMS_RACE.length - 1) {
+            k.level++;
+            this.applyLoadout(k);
+            switchWeapon(k, bestWeapon(k)); k.deployT = 0.3;
+            this.toPlayer(k, { e: 'msg', text: `Nível ${k.level + 1}/${ARMS_RACE.length}: ${WEAPONS[ARMS_RACE[k.level]].name}` });
+          }
+        }
+      } else if (!this.mode.ffa) { k.kills--; if (this.mode.buy === 'econ') this.addMoney(k, -300, 'Fogo amigo'); }
     }
     for (const [aid, dmg] of v.dmgFrom) {
-      if (dmg >= 41 && aid !== k?.id) { const a = this.players.get(aid); if (a && a.team !== v.team) a.assists++; }
+      if (dmg >= 41 && aid !== k?.id) { const a = this.players.get(aid); if (a && this.isEnemy(a, v)) a.assists++; }
     }
     if (!silent) this.broadcast({ e: 'kill', k: k?.id ?? 0, v: v.id, w, hs, wb });
+    if (arWin && k) this.endTimedMatch(k);
   }
 
   // ------------------------------------------------------------ itens
@@ -676,7 +820,7 @@ export class Match {
         this.broadcast({ e: 'det', g: 'he', p: pos });
         this.noises.push({ pos, time: this.time, id: g.owner, team: g.team });
         for (const p of this.players.values()) {
-          if (!p.alive || (p.team === g.team && p.id !== g.owner)) continue;
+          if (!p.alive || (!this.hostileTo(p, g.owner, g.team) && p.id !== g.owner)) continue;
           const c = { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z };
           const d = dist(pos, c);
           if (d > 9.5 || !this.world.los({ x: pos.x, y: pos.y + 0.15, z: pos.z }, c)) continue;
@@ -753,7 +897,7 @@ export class Match {
       const r = f.r * Math.min(1, f.age / 0.5 + 0.3);
       const owner = this.players.get(f.owner) ?? null;
       for (const p of this.players.values()) {
-        if (!p.alive || (p.team === f.team && p.id !== f.owner)) continue;
+        if (!p.alive || (!this.hostileTo(p, f.owner, f.team) && p.id !== f.owner)) continue;
         if (Math.hypot(p.pos.x - f.pos.x, p.pos.z - f.pos.z) > r || Math.abs(p.pos.y - f.pos.y) > 1.2) continue;
         p.burnAcc += 40 * DT;
         if (p.burnAcc >= 4) { const d = Math.floor(p.burnAcc); p.burnAcc -= d; this.damage(p, owner, d, 1, HG_LEGS, 'molotov', false, p.pos); }
@@ -789,7 +933,7 @@ export class Match {
     const list = [...this.players.values()].filter((p) => p.alive);
     for (const p of list) {
       for (const o of list) {
-        if (o.team === p.team || p.spottedUntil > this.time + 0.4) continue;
+        if (!this.isEnemy(o, p) || p.spottedUntil > this.time + 0.4) continue;
         const e = eyePos(o);
         const f = dirFromAngles(o.yaw, 0);
         const dx = p.pos.x - e.x, dz = p.pos.z - e.z;
@@ -811,7 +955,7 @@ export class Match {
     const ev = me ? me.events.splice(0) : [];
     const players: PlayerNet[] = [];
     for (const p of this.players.values()) {
-      const friend = !me || p.team === me.team;
+      const friend = !me || (!this.mode.ffa && p.team === me.team) || p === me;
       players.push({
         id: p.id, n: p.name, tm: p.team, a: p.alive, bot: p.isBot,
         x: r3(p.pos.x), y: r3(p.pos.y), z: r3(p.pos.z), vx: r2(p.vel.x), vz: r2(p.vel.z), og: p.onGround,
@@ -831,6 +975,7 @@ export class Match {
         st: extractPlayerState(me), money: me.money, hp: me.hp, armor: Math.round(me.armor), helmet: me.helmet, kit: me.kit,
         plantP: me.plantT / PLANT_TIME, defuseP: me.defuseT / (me.kit ? DEFUSE_TIME_KIT : DEFUSE_TIME), canBuy: this.canBuy(me),
         flashEnd: Math.max(0, me.flashEnd - this.time),
+        lvl: me.level, respawnIn: !me.alive && me.respawnAt > 0 ? r2(Math.max(0, me.respawnAt - this.time)) : -1,
       } : null,
       players,
       gr: [
@@ -845,8 +990,10 @@ export class Match {
         : { st: b.st === 'none' ? 'none' : 'carried', x: 0, y: 0, z: 0, site: '', left: 0, carrier: 0, defuser: 0 },
       round: {
         phase: this.phase, left: r2(this.bomb.st === 'planted' ? this.bomb.left : Math.max(0, this.phaseLeft)), round: this.round,
-        sT: this.score.T, sCT: this.score.CT, buyLeft: r2(this.phase === 'freeze' ? BUY_TIME + this.phaseLeft : Math.max(0, BUY_TIME - this.roundElapsed)),
-        maxRounds: this.maxRounds,
+        sT: this.score.T, sCT: this.score.CT,
+        buyLeft: r2(this.mode.buy === 'free' ? (me ? Math.max(0, 15 - (this.time - me.spawnTime)) : 0)
+          : this.phase === 'freeze' ? this.mode.buyTime + this.phaseLeft : Math.max(0, this.mode.buyTime - this.roundElapsed)),
+        maxRounds: this.maxRounds, mode: this.mode.id, map: this.map.id as MapId,
       },
       ev,
     };

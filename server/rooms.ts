@@ -4,6 +4,8 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { DT, SNAPSHOT_EVERY, type Team } from '../src/shared/constants';
 import { Match } from '../src/shared/match';
+import { type MapId, isMapId } from '../src/shared/maps';
+import { MODES, isModeId } from '../src/shared/modes';
 import type { ClientMsg, PublicRoomInfo, RoomStatus, ServerMsg, SquadConfig, SquadState, SquadTeam } from '../src/shared/protocol';
 import { SHOP } from '../src/shared/weapons';
 
@@ -36,8 +38,10 @@ export function normalizeCode(raw: unknown): string {
   return String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 }
 
+const DEFAULT_CFG: SquadConfig = { botsPerTeam: 5, difficulty: 1, maxRounds: 24, isPrivate: true, mode: 'competitive', map: 'sahel' };
+
 function sanitizeConfig(input: Partial<SquadConfig> | undefined, base?: SquadConfig): SquadConfig {
-  const prev: SquadConfig = base ?? { botsPerTeam: 5, difficulty: 1, maxRounds: 24, isPrivate: true };
+  const prev: SquadConfig = base ?? DEFAULT_CFG;
   const botsRaw = input?.botsPerTeam !== undefined ? Number(input.botsPerTeam) : prev.botsPerTeam;
   const diffRaw = input?.difficulty !== undefined ? Number(input.difficulty) : prev.difficulty;
   const roundsRaw = input?.maxRounds !== undefined ? Number(input.maxRounds) : prev.maxRounds;
@@ -47,6 +51,8 @@ function sanitizeConfig(input: Partial<SquadConfig> | undefined, base?: SquadCon
     difficulty: Number.isFinite(diffRaw) ? Math.max(0, Math.min(3, Math.round(diffRaw))) : prev.difficulty,
     maxRounds: VALID_ROUNDS.has(roundsRaw) ? roundsRaw : prev.maxRounds,
     isPrivate,
+    mode: isModeId(input?.mode) ? input.mode : prev.mode,
+    map: isMapId(input?.map) ? input.map : prev.map,
   };
 }
 
@@ -67,12 +73,23 @@ class Room {
     if (startImmediately) this.bootMatch();
   }
 
+  private newMatch() {
+    const { botsPerTeam, difficulty, maxRounds, mode, map } = this.cfg;
+    // o número de rounds só é configurável no Competitivo; os outros modos usam o próprio limite
+    return new Match({ botsPerTeam, difficulty, mode, map, maxRounds: mode === 'competitive' ? maxRounds : undefined });
+  }
+
+  /** Limite de humanos por time: Wingman/Retomada têm times fixos, os outros até 5. */
+  private teamCaps(): Record<Team, number> {
+    const md = MODES[this.cfg.mode];
+    return { T: Math.min(5, md.tSize ?? 5), CT: Math.min(5, md.ctSize ?? 5) };
+  }
+
+  /** Vagas para humanos na sala. */
+  max() { const c = this.teamCaps(); return Math.min(MAX_PER_ROOM, c.T + c.CT); }
+
   private bootMatch() {
-    this.match = new Match({
-      botsPerTeam: this.cfg.botsPerTeam,
-      difficulty: this.cfg.difficulty,
-      maxRounds: this.cfg.maxRounds,
-    });
+    this.match = this.newMatch();
     this.match.start();
     this.status = 'playing';
     this.last = performance.now();
@@ -117,7 +134,9 @@ class Room {
       status: this.status,
       players: this.totalPlayers(),
       humans: this.humans(),
-      max: MAX_PER_ROOM,
+      max: this.max(),
+      mode: this.cfg.mode,
+      map: this.cfg.map,
     };
   }
 
@@ -128,7 +147,7 @@ class Room {
       status: this.status,
       hostId: this.hostId,
       you: c.memberId,
-      max: MAX_PER_ROOM,
+      max: this.max(),
       cfg: { ...this.cfg },
       members: this.clients.map((m) => ({
         id: m.memberId,
@@ -168,10 +187,11 @@ class Room {
     const nT = m.teamPlayers('T').filter((p) => !p.isBot).length;
     const nCT = m.teamPlayers('CT').filter((p) => !p.isBot).length;
     let team: Team;
-    if (preferredTeam === 'T' || preferredTeam === 'CT') {
+    const cap = this.teamCaps();
+    if ((preferredTeam === 'T' && nT < cap.T) || (preferredTeam === 'CT' && nCT < cap.CT)) {
       team = preferredTeam;
     } else {
-      team = nT <= nCT ? 'T' : 'CT';
+      team = nT / cap.T <= nCT / cap.CT ? 'T' : 'CT';
     }
     const p = m.addPlayer(name, false, team);
     m.balanceBots();
@@ -186,11 +206,8 @@ class Room {
     if (this.status !== 'lobby') return 'Partida já iniciada';
     if (this.clients.length === 0) return 'Sala vazia';
 
-    const m = new Match({
-      botsPerTeam: this.cfg.botsPerTeam,
-      difficulty: this.cfg.difficulty,
-      maxRounds: this.cfg.maxRounds,
-    });
+    const m = this.newMatch();
+    const cap = this.teamCaps();
 
     // Primeiro aloca quem escolheu TR ou CT explicitamente, depois balanceia quem deixou em "auto"
     const fixed = this.clients.filter((c) => c.team === 'T' || c.team === 'CT');
@@ -200,15 +217,16 @@ class Room {
 
     for (const c of fixed) {
       let tm: Team = c.team as Team;
-      if (tm === 'T' && countT >= 5 && countCT < 5) tm = 'CT';
-      else if (tm === 'CT' && countCT >= 5 && countT < 5) tm = 'T';
+      if (tm === 'T' && countT >= cap.T && countCT < cap.CT) tm = 'CT';
+      else if (tm === 'CT' && countCT >= cap.CT && countT < cap.T) tm = 'T';
       const p = m.addPlayer(c.name, false, tm);
       c.playerId = p.id;
       c.team = tm;
       if (tm === 'T') countT++; else countCT++;
     }
     for (const c of autos) {
-      const tm: Team = countT <= countCT ? 'T' : 'CT';
+      // preenche proporcionalmente ao tamanho do time (ex.: Retomada 3 TR x 4 CT)
+      const tm: Team = countT / cap.T <= countCT / cap.CT ? 'T' : 'CT';
       const p = m.addPlayer(c.name, false, tm);
       c.playerId = p.id;
       c.team = tm;
@@ -223,7 +241,7 @@ class Room {
     this.timer = setInterval(() => this.loop(), 4);
 
     for (const c of this.clients) {
-      send(c.ws, { t: 'started', id: c.playerId, code: this.code, room: this.name });
+      send(c.ws, { t: 'started', id: c.playerId, code: this.code, room: this.name, mode: this.cfg.mode, map: this.cfg.map });
       send(c.ws, { t: 'snap', s: this.match.snapshotFor(c.playerId) });
     }
     return null;
@@ -333,7 +351,7 @@ export function attachGameServer(http: Server) {
           if (client) return;
           if (roomsByCode.size >= MAX_ROOMS) { send(ws, { t: 'error', msg: 'Servidor cheio' }); return; }
           const pname = sanitizeName(msg.name);
-          const cfg = sanitizeConfig(msg.cfg, { botsPerTeam: 5, difficulty: 1, maxRounds: 24, isPrivate: true });
+          const cfg = sanitizeConfig(msg.cfg);
           const title = sanitizeRoomName(msg.title, `Squad de ${pname}`);
           const code = generateCode();
           const room = new Room(code, title, cfg, false);
@@ -348,13 +366,13 @@ export function attachGameServer(http: Server) {
           if (!code) { send(ws, { t: 'error', msg: 'Informe um código de squad válido.' }); return; }
           const room = roomsByCode.get(code);
           if (!room) { send(ws, { t: 'error', msg: `Squad "${code}" não encontrado.` }); return; }
-          if (room.humans() >= MAX_PER_ROOM) { send(ws, { t: 'error', msg: 'Squad cheio (máximo 10 jogadores).' }); return; }
+          if (room.humans() >= room.max()) { send(ws, { t: 'error', msg: `Squad cheio (máximo ${room.max()} jogadores).` }); return; }
           const pname = sanitizeName(msg.name);
           if (room.status === 'lobby') {
             client = room.joinLobby(ws, pname);
           } else {
             client = room.joinPlaying(ws, pname);
-            send(ws, { t: 'started', id: client.playerId, code: room.code, room: room.name });
+            send(ws, { t: 'started', id: client.playerId, code: room.code, room: room.name, mode: room.cfg.mode, map: room.cfg.map });
             if (room.match) send(ws, { t: 'snap', s: room.match.snapshotFor(client.playerId) });
           }
           break;
@@ -417,16 +435,18 @@ export function attachGameServer(http: Server) {
             const cfg = sanitizeConfig({
               botsPerTeam: Math.max(1, Math.min(5, Number(msg.bots ?? 5))),
               difficulty: Number(msg.diff ?? 1),
-              maxRounds: 24,
+              maxRounds: Number(msg.rounds ?? 24),
               isPrivate: false,
+              mode: msg.mode,
+              map: msg.map,
             });
             room = new Room(generateCode(), cleanName, cfg, true);
             registerRoom(room, cleanName);
           }
-          if (room.humans() >= MAX_PER_ROOM) { send(ws, { t: 'error', msg: 'Sala cheia' }); return; }
+          if (room.humans() >= room.max()) { send(ws, { t: 'error', msg: 'Sala cheia' }); return; }
           const pname = sanitizeName(msg.name);
           client = room.joinPlaying(ws, pname, msg.team);
-          send(ws, { t: 'welcome', id: client.playerId, room: room.name, code: room.code });
+          send(ws, { t: 'welcome', id: client.playerId, room: room.name, code: room.code, mode: room.cfg.mode, map: room.cfg.map });
           break;
         }
 

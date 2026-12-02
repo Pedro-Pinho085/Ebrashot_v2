@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "tsx server/index.ts",
     "sim": "tsx scripts/simulate.ts",
-    "test:mp": "tsx scripts/mp-test.ts"
+    "test:mp": "tsx scripts/mp-test.ts",
+    "check:maps": "tsx scripts/check-maps.ts"
   },
   "dependencies": {
     "three": "0.170.0",

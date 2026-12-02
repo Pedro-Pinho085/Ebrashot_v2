@@ -1,7 +1,7 @@
 import type { V3 } from './math';
 import { v3 } from './math';
 
-export type Mat = 'sand' | 'stone' | 'wood' | 'metal' | 'tile' | 'plaster' | 'brick';
+export type Mat = 'sand' | 'stone' | 'wood' | 'metal' | 'tile' | 'plaster' | 'brick' | 'snow' | 'concrete' | 'grass';
 
 export interface Box {
   min: V3;
@@ -18,7 +18,29 @@ export interface FloorPatch { rect: Rect; mat: Mat; color: number; dark?: boolea
 
 export interface NavGraph { nodes: V3[]; names: string[]; edges: [number, number][] }
 
+/** Cores e luz de cada mapa (usado só pelo cliente). */
+export interface MapTheme {
+  skyTop: number;
+  skyBottom: number;
+  fog: number;
+  ground: number;
+  hills: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  sun: number;
+  sunIntensity: number;
+  cornice: number;
+  windows: [number, number];
+  sill: number;
+  /** probabilidade de janela por trecho de parede (0 = sem janelas) */
+  windowRate: number;
+}
+
+export interface SignDecal { letter: 'A' | 'B'; x: number; y: number; z: number; size: number; rotY: number }
+
 export interface MapData {
+  id: string;
   name: string;
   bounds: Rect;
   boxes: Box[];
@@ -27,60 +49,94 @@ export interface MapData {
   sites: { A: Rect; B: Rect };
   siteCenters: { A: V3; B: V3 };
   spawns: { T: V3[]; CT: V3[] };
+  spawnZones: { T: Rect; CT: Rect };
+  /** direção para onde cada time olha ao nascer */
+  spawnYaw: { T: number; CT: number };
   buyZones: { T: Rect; CT: Rect };
   nav: NavGraph;
   plantNodes: { A: number[]; B: number[] };
   holdNodes: { A: number[]; B: number[] };
   ceilings: Rect[];
+  theme: MapTheme;
+  signs: SignDecal[];
 }
 
 /** Resistência por metro para penetração de bala. */
 export const MAT_RESIST: Record<Mat, number> = {
-  sand: 2.2, stone: 2.6, wood: 0.9, metal: 3.2, tile: 2.6, plaster: 1.1, brick: 2.4,
+  sand: 2.2, stone: 2.6, wood: 0.9, metal: 3.2, tile: 2.6, plaster: 1.1, brick: 2.4, snow: 2.0, concrete: 2.8, grass: 2.2,
 };
 
 export const MAT_COLOR: Record<Mat, number> = {
   sand: 0xd9b97c, stone: 0xb9a47e, wood: 0x9a6a3a, metal: 0x6f7c84, tile: 0xc8b28a, plaster: 0xe2cfa6, brick: 0xb2734c,
+  snow: 0xeef3f7, concrete: 0x9a9a96, grass: 0x6f8a4a,
 };
 
-const R = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
+export const R = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
 
 export const inRect = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 
-/**
- * Mapa original "Sahel": layout tático com spawn TR ao sul, spawn CT ao norte,
- * Bombsite A (leste) e B (oeste), meio com portas, túnel coberto no oeste e passarela.
- */
-export function buildMap(): MapData {
-  const bounds = R(-48, -58, 48, 58);
-  const walkable: Rect[] = [
-    R(-40, 42, 40, 56), // spawn TR
-    R(34, -14, 46, 44), // corredor longo A (leste)
-    R(-46, -14, -34, 44), // túneis B (oeste)
-    R(-6, -44, 6, 44), // meio
-    R(18, -40, 46, -14), // bombsite A
-    R(-46, -40, -18, -14), // bombsite B
-    R(-46, -56, 46, -44), // corredor CT
-    R(20, -44, 28, -40), // CT -> A
-    R(-28, -44, -20, -40), // CT -> B
-    R(6, -22, 18, -16), // A curto
-    R(-18, -22, -6, -16), // B curto
-    R(-34, -2, -6, 4), // janela B
-    R(6, 16, 34, 20), // passarela meio -> longo
-  ];
+export const rectCenter = (r: Rect): V3 => v3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
 
+export function shade(c: number, f: number) {
+  const r = Math.min(255, ((c >> 16) & 255) * f), g = Math.min(255, ((c >> 8) & 255) * f), b = Math.min(255, (c & 255) * f);
+  return (r << 16) | (g << 8) | b;
+}
+
+/** Funções para acrescentar geometria extra num mapa. */
+export interface MapBuilder {
+  /** caixa sólida (x0,y0,z0)-(x1,y1,z1) */
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Mat, color?: number): void;
+  /** caixote de lado s centrado em (x,z), apoiado em y */
+  crate(x: number, z: number, s?: number, y?: number, mat?: Mat, color?: number): void;
+  /** contêiner/caixa retangular no chão */
+  block(x0: number, z0: number, x1: number, z1: number, h: number, mat: Mat, color?: number): void;
+  /** teto sobre uma área (escurece o chão por baixo) */
+  ceiling(r: Rect, y: number, mat: Mat, color?: number): void;
+  /** plataforma elevada com degraus de 0.3 m no lado indicado */
+  platform(r: Rect, h: number, stairs: 'n' | 's' | 'e' | 'w' | 'none', mat: Mat, color?: number): void;
+  /** coluna quadrada */
+  pillar(x: number, z: number, s: number, h: number, mat: Mat, color?: number): void;
+}
+
+export interface MapSpec {
+  id: string;
+  name: string;
+  bounds: Rect;
+  walkable: Rect[];
+  /** materiais/cores das paredes geradas */
+  wallPalette: [Mat, number][];
+  /** altura das paredes: base + passo * (0..variações-1) */
+  wallHeight: [number, number, number];
+  floors: FloorPatch[];
+  sites: { A: Rect; B: Rect };
+  spawnZones: { T: Rect; CT: Rect };
+  buyZones?: { T: Rect; CT: Rect };
+  theme: MapTheme;
+  signs?: SignDecal[];
+  extra?: (b: MapBuilder) => void;
+}
+
+/**
+ * Constrói um mapa a partir da especificação: rasteriza as áreas andáveis em células de 2 m,
+ * transforma o resto em paredes (greedy merge) e acrescenta caixas, tetos e plataformas.
+ * A navegação dos bots é gerada depois (navgen.ts).
+ */
+export function buildFromSpec(spec: MapSpec): MapData {
+  const { bounds, walkable } = spec;
   const boxes: Box[] = [];
+  const ceilings: Rect[] = [];
+  const floors: FloorPatch[] = [...spec.floors];
   const add = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Mat, color?: number, vis = true) => {
     boxes.push({ min: v3(x0, y0, z0), max: v3(x1, y1, z1), mat, color: color ?? MAT_COLOR[mat], vis });
   };
 
-  // Chão base (colisão). O visual do chão vem dos FloorPatch.
-  add(bounds.x0 - 2, -2, bounds.z0 - 2, bounds.x1 + 2, 0, bounds.z1 + 2, 'sand', MAT_COLOR.sand, false);
+  // chão base (colisão); o visual do chão vem dos FloorPatch
+  add(bounds.x0 - 2, -2, bounds.z0 - 2, bounds.x1 + 2, 0, bounds.z1 + 2, floors[0]?.mat ?? 'sand', MAT_COLOR.sand, false);
 
-  // Rasteriza células sólidas de 2 m e faz greedy merge para gerar paredes.
+  // células sólidas de 2 m + greedy merge = paredes
   const CS = 2;
-  const nx = (bounds.x1 - bounds.x0) / CS;
-  const nz = (bounds.z1 - bounds.z0) / CS;
+  const nx = Math.round((bounds.x1 - bounds.x0) / CS);
+  const nz = Math.round((bounds.z1 - bounds.z0) / CS);
   const solid: boolean[] = new Array(nx * nz).fill(true);
   for (let iz = 0; iz < nz; iz++) {
     for (let ix = 0; ix < nx; ix++) {
@@ -91,6 +147,7 @@ export function buildMap(): MapData {
   }
   const used: boolean[] = new Array(nx * nz).fill(false);
   let wallIdx = 0;
+  const [hBase, hVar, hStep] = spec.wallHeight;
   for (let iz = 0; iz < nz; iz++) {
     for (let ix = 0; ix < nx; ix++) {
       const i = iz * nx + ix;
@@ -104,116 +161,73 @@ export function buildMap(): MapData {
       }
       for (let a = 0; a < h; a++) for (let k = 0; k < w; k++) used[(iz + a) * nx + ix + k] = true;
       const x0 = bounds.x0 + ix * CS, z0 = bounds.z0 + iz * CS;
-      const height = 4.6 + ((wallIdx * 7919) % 5) * 0.8;
-      const mats: Mat[] = ['plaster', 'stone', 'brick', 'plaster', 'sand'];
-      const mat = mats[wallIdx % mats.length];
-      const tint = shade(MAT_COLOR[mat], 0.9 + ((wallIdx * 31) % 7) * 0.03);
+      const height = hBase + ((wallIdx * 7919) % hVar) * hStep;
+      const [mat, base] = spec.wallPalette[wallIdx % spec.wallPalette.length];
+      const tint = shade(base, 0.9 + ((wallIdx * 31) % 7) * 0.03);
       add(x0, 0, z0, x0 + w * CS, height, z0 + h * CS, mat, tint);
       wallIdx++;
     }
   }
-  // Paredes externas altas invisíveis (evita sair do mapa pulando)
+  // bordas altas invisíveis (impede sair do mapa pulando)
   add(bounds.x0 - 2, 0, bounds.z0 - 2, bounds.x0, 40, bounds.z1 + 2, 'stone', 0, false);
   add(bounds.x1, 0, bounds.z0 - 2, bounds.x1 + 2, 40, bounds.z1 + 2, 'stone', 0, false);
   add(bounds.x0, 0, bounds.z0 - 2, bounds.x1, 40, bounds.z0, 'stone', 0, false);
   add(bounds.x0, 0, bounds.z1, bounds.x1, 40, bounds.z1 + 2, 'stone', 0, false);
 
-  // Caixas de cobertura (madeira penetrável) e contêineres de metal
-  const crate = (x: number, z: number, s = 1, y = 0, mat: Mat = 'wood') =>
-    add(x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2, mat, mat === 'wood' ? shade(MAT_COLOR.wood, 0.9 + Math.abs(x * 13 + z) % 3 * 0.08) : undefined);
-  // Spawn TR
-  crate(-30, 52, 1.2); crate(30, 52, 1.2); crate(-8, 44.6, 1); crate(30, 52, 1.0, 1.2);
-  // Meio
-  crate(-4.5, 30, 1); crate(4.5, 10, 1); crate(4.5, 10, 1, 1); crate(-4.5, -6, 1.2); crate(4, -30, 1);
-  // Corredor longo A
-  crate(44.5, 30, 1.2); crate(35.5, 10, 1); crate(44.5, -5, 1); crate(44.5, -5, 1, 1);
-  add(43.2, 0, 22, 46, 2.6, 28, 'metal', 0x5d7a6a); // contêiner
-  // Túneis B
-  crate(-44.5, 25, 1); crate(-35.5, 12, 1.2); crate(-44.5, -6, 1);
-  // Bombsite A
-  crate(26, -27, 1.2); crate(27.2, -27, 1.2); crate(26.6, -27, 1.1, 1.2); crate(22, -36, 1); crate(44, -18, 1);
-  add(36, 0, -40, 46, 0.9, -30, 'stone', 0xb8a27a); // plataforma
-  add(36, 0, -30, 46, 0.6, -29, 'stone', 0xb09a73); // degrau 2
-  add(36, 0, -29, 46, 0.3, -28, 'stone', 0xa89270); // degrau 1
-  crate(44.4, -38.4, 1.2, 0.9);
-  // Bombsite B
-  crate(-26, -27, 1.2); crate(-27.2, -27, 1.2); crate(-26.6, -27, 1.1, 1.2); crate(-22, -36, 1); crate(-44, -20, 1.2);
-  crate(-38, -36, 1); crate(-38, -37.2, 1.2);
-  add(-46, 0, -40, -43.5, 2.4, -36, 'metal', 0x7a5d4a); // contêiner
-  // CT
-  crate(12, -55, 1); crate(-40, -52, 1.2); crate(40, -52, 1.2); crate(-12, -45.2, 1);
+  const builder: MapBuilder = {
+    box: (x0, y0, z0, x1, y1, z1, mat, color) => add(x0, y0, z0, x1, y1, z1, mat, color),
+    crate: (x, z, s = 1, y = 0, mat = 'wood', color) => {
+      const c = color ?? (mat === 'wood' ? shade(MAT_COLOR.wood, 0.9 + (Math.abs(Math.round(x * 13 + z)) % 3) * 0.08) : undefined);
+      add(x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2, mat, c);
+    },
+    block: (x0, z0, x1, z1, h, mat, color) => add(x0, 0, z0, x1, h, z1, mat, color),
+    ceiling: (r, y, mat, color) => {
+      add(r.x0, y, r.z0, r.x1, y + 0.6, r.z1, mat, color);
+      ceilings.push(r);
+      floors.push({ rect: r, mat: floors[0]?.mat ?? 'stone', color: shade(floors[0]?.color ?? 0x999999, 0.75), dark: true });
+    },
+    platform: (r, h, stairs, mat, color) => {
+      add(r.x0, 0, r.z0, r.x1, h, r.z1, mat, color);
+      if (stairs === 'none') return;
+      const n = Math.ceil(h / 0.3);
+      for (let k = 1; k < n; k++) {
+        const sh = h - k * 0.3;
+        const c = color !== undefined ? shade(color, 1 - k * 0.04) : undefined;
+        if (stairs === 's') add(r.x0, 0, r.z1 + (k - 1), r.x1, sh, r.z1 + k, mat, c);
+        if (stairs === 'n') add(r.x0, 0, r.z0 - k, r.x1, sh, r.z0 - (k - 1), mat, c);
+        if (stairs === 'e') add(r.x1 + (k - 1), 0, r.z0, r.x1 + k, sh, r.z1, mat, c);
+        if (stairs === 'w') add(r.x0 - k, 0, r.z0, r.x0 - (k - 1), sh, r.z1, mat, c);
+      }
+    },
+    pillar: (x, z, s, h, mat, color) => add(x - s / 2, 0, z - s / 2, x + s / 2, h, z + s / 2, mat, color),
+  };
+  spec.extra?.(builder);
 
-  // Portas do meio (madeira fina, penetrável) e topo
-  add(-6, 0, -10.2, -1.5, 3.2, -9.8, 'wood', 0x7f5a34);
-  add(1.5, 0, -10.2, 6, 3.2, -9.8, 'wood', 0x7f5a34);
-  add(-6, 3.2, -10.3, 6, 4.4, -9.7, 'plaster', 0xd8c39a);
-  // Parede da janela B com vão
-  add(-20.2, 0, -2, -19.8, 3.4, 0, 'plaster', 0xdcc8a0);
-  add(-20.2, 0, 2.6, -19.8, 3.4, 4, 'plaster', 0xdcc8a0);
-  add(-20.3, 2.6, -2, -19.7, 3.4, 4, 'plaster', 0xdcc8a0);
-  // Teto dos túneis
-  const ceilings = [R(-46, 8, -34, 32)];
-  add(-46, 3.4, 8, -34, 4.2, 32, 'stone', 0x8d7b5e);
-  // Arcos sobre entradas (decorativos, acima da cabeça)
-  add(34, 3.6, 42, 46, 4.6, 44, 'brick', 0xa8694a);
-  add(-46, 3.6, 42, -34, 4.6, 44, 'brick', 0xa8694a);
-  add(20, 3.4, -44, 28, 4.4, -42.5, 'brick', 0xa8694a);
-  add(-28, 3.4, -44, -20, 4.4, -42.5, 'brick', 0xa8694a);
-
-  const floors: FloorPatch[] = [
-    { rect: R(-46, -56, 46, 56), mat: 'sand', color: 0xd6b67a },
-    { rect: R(-6, -44, 6, 44), mat: 'stone', color: 0xc4ad84 },
-    { rect: R(18, -40, 46, -14), mat: 'tile', color: 0xcdb48a },
-    { rect: R(-46, -40, -18, -14), mat: 'tile', color: 0xc9b08a },
-    { rect: R(-46, -56, 46, -44), mat: 'stone', color: 0xbfa985 },
-    { rect: R(-46, 8, -34, 32), mat: 'stone', color: 0x9c8866, dark: true },
-    { rect: R(6, 16, 34, 20), mat: 'wood', color: 0xa77c4e },
-    { rect: R(24, -36, 40, -22), mat: 'tile', color: 0xd4bc92 },
-    { rect: R(-40, -36, -24, -22), mat: 'tile', color: 0xd1b98f },
-  ];
-
-  const N = (x: number, z: number) => v3(x, 0, z);
-  const navList: [string, V3][] = [
-    ['TS', N(0, 50)], ['TSW', N(-20, 48)], ['TSE', N(20, 48)],
-    ['W0', N(-38, 46)], ['W1', N(-40, 36)], ['W2', N(-40, 18)], ['W3', N(-40, 1)], ['W4', N(-40, -17)],
-    ['E0', N(38, 46)], ['E1', N(40, 36)], ['E2', N(40, 18)], ['E3', N(40, 0)], ['E4', N(40, -17)],
-    ['M1', N(0, 40)], ['M2', N(0, 18)], ['M3', N(0, 1)], ['M4', N(0, -19)], ['M5', N(0, -34)],
-    ['MC', N(0, -50)], ['CW', N(-24, -50)], ['CE', N(24, -50)], ['CBL', N(-24, -42)], ['CAL', N(24, -42)],
-    ['B1', N(-30, -18)], ['B2', N(-32, -29)], ['B3', N(-26, -33)], ['B4', N(-42, -34)],
-    ['BC', N(-12, -19)], ['BW1', N(-12, 1)], ['BW2', N(-26, 1)],
-    ['A1', N(28, -18)], ['A2', N(32, -29)], ['A3', N(26, -33)], ['AS', N(41, -26)], ['AP', N(41, -35)],
-    ['AC', N(12, -19)], ['CAT1', N(12, 18)], ['CAT2', N(30, 18)],
-  ];
-  const names = navList.map((n) => n[0]);
-  const idx = (n: string) => { const i = names.indexOf(n); if (i < 0) throw new Error('nav ' + n); return i; };
-  const edgeNames: [string, string][] = [
-    ['TS', 'TSW'], ['TS', 'TSE'], ['TS', 'M1'], ['TSW', 'W0'], ['W0', 'W1'], ['W1', 'W2'], ['W2', 'W3'], ['W3', 'W4'], ['W4', 'B1'],
-    ['TSE', 'E0'], ['E0', 'E1'], ['E1', 'E2'], ['E2', 'E3'], ['E3', 'E4'], ['E4', 'A1'], ['E4', 'A2'], ['E4', 'AS'],
-    ['M1', 'M2'], ['M2', 'M3'], ['M3', 'M4'], ['M4', 'M5'], ['M5', 'MC'], ['MC', 'CW'], ['MC', 'CE'], ['CW', 'CBL'], ['CE', 'CAL'],
-    ['CBL', 'B3'], ['CAL', 'A3'], ['B1', 'B2'], ['B2', 'B3'], ['B2', 'B4'], ['B3', 'B4'], ['W4', 'B4'],
-    ['M4', 'BC'], ['BC', 'B1'], ['M4', 'AC'], ['AC', 'A1'], ['M3', 'BW1'], ['BW1', 'BW2'], ['BW2', 'W3'],
-    ['M2', 'CAT1'], ['CAT1', 'CAT2'], ['CAT2', 'E2'], ['A1', 'A2'], ['A2', 'A3'], ['A2', 'AS'], ['AS', 'AP'],
-  ];
-  const nav: NavGraph = { nodes: navList.map((n) => n[1]), names, edges: edgeNames.map(([a, b]) => [idx(a), idx(b)]) };
-
-  const spawnsT: V3[] = []; const spawnsCT: V3[] = [];
-  for (const x of [-8, -4, 0, 4, 8]) { spawnsT.push(v3(x, 0, 48), v3(x, 0, 52)); spawnsCT.push(v3(x, 0, -48), v3(x, 0, -52)); }
+  const spawnPoints = (r: Rect): V3[] => {
+    const pts: V3[] = [];
+    for (let x = r.x0 + 2; x <= r.x1 - 1.9; x += 4) for (let z = r.z0 + 2; z <= r.z1 - 1.9; z += 4) pts.push(v3(x, 0, z));
+    const c = rectCenter(r);
+    pts.sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
+    return pts.slice(0, 12);
+  };
+  const center = rectCenter(bounds);
+  const faceToward = (r: Rect) => { const c = rectCenter(r); return Math.atan2(-(center.x - c.x), -(center.z - c.z)); };
 
   return {
-    name: 'Sahel',
+    id: spec.id,
+    name: spec.name,
     bounds, boxes, floors, walkable,
-    sites: { A: R(24, -36, 40, -22), B: R(-40, -36, -24, -22) },
-    siteCenters: { A: v3(32, 0, -29), B: v3(-32, 0, -29) },
-    spawns: { T: spawnsT, CT: spawnsCT },
-    buyZones: { T: R(-40, 42, 40, 56), CT: R(-46, -56, 46, -44) },
-    nav,
-    plantNodes: { A: [idx('A2'), idx('A3')], B: [idx('B2'), idx('B3')] },
-    holdNodes: { A: [idx('A2'), idx('AP'), idx('A3'), idx('A1')], B: [idx('B2'), idx('B4'), idx('B3'), idx('B1')] },
+    sites: spec.sites,
+    siteCenters: { A: rectCenter(spec.sites.A), B: rectCenter(spec.sites.B) },
+    spawns: { T: spawnPoints(spec.spawnZones.T), CT: spawnPoints(spec.spawnZones.CT) },
+    spawnZones: spec.spawnZones,
+    spawnYaw: { T: faceToward(spec.spawnZones.T), CT: faceToward(spec.spawnZones.CT) },
+    buyZones: spec.buyZones ?? spec.spawnZones,
+    nav: { nodes: [], names: [], edges: [] },
+    plantNodes: { A: [], B: [] },
+    holdNodes: { A: [], B: [] },
     ceilings,
+    theme: spec.theme,
+    signs: spec.signs ?? [],
   };
-}
-
-function shade(c: number, f: number) {
-  const r = Math.min(255, ((c >> 16) & 255) * f), g = Math.min(255, ((c >> 8) & 255) * f), b = Math.min(255, (c & 255) * f);
-  return (r << 16) | (g << 8) | b;
 }

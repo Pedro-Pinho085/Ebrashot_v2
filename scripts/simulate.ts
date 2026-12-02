@@ -1,29 +1,46 @@
-// Simula partidas completas só com bots (sem render) para validar regras, economia, C4 e IA.
-// Uso: npm run sim -- [rounds] [dificuldade]
+// Simula partidas completas só com bots (sem render) para validar regras, modos, mapas e IA.
+// Uso: npm run sim -- [rounds] [dificuldade] [modo] [mapa]      ex.: npm run sim -- 8 2 wingman vila
+//      npm run sim -- all          (todos os modos em todos os mapas, partidas curtas)
+import { MAP_LIST, type MapId } from '../src/shared/maps';
 import { Match } from '../src/shared/match';
+import { MODE_LIST, type ModeId } from '../src/shared/modes';
 import type { GameEvent } from '../src/shared/protocol';
 
-const rounds = Number(process.argv[2] ?? 8);
-const diff = Number(process.argv[3] ?? 2);
-const m = new Match({ botsPerTeam: 5, difficulty: diff, maxRounds: rounds, freezeTime: 2 });
-const reasons: Record<string, number> = {};
-const killW: Record<string, number> = {};
-let plants = 0, defuses = 0, kills = 0, hs = 0, nades = 0, wallbangs = 0, done = false;
-const orig = m.broadcast.bind(m);
-m.broadcast = (e: GameEvent) => {
-  orig(e);
-  if (e.e === 'roundEnd') { reasons[e.reason] = (reasons[e.reason] ?? 0) + 1; console.log(`round ${m.round}: ${e.win} venceu (${e.reason})  T ${m.score.T} x ${m.score.CT} CT  t=${m.time.toFixed(0)}s`); }
-  if (e.e === 'planted') plants++;
-  if (e.e === 'defused') defuses++;
-  if (e.e === 'kill') { kills++; killW[e.w] = (killW[e.w] ?? 0) + 1; if (e.hs) hs++; if (e.wb) wallbangs++; }
-  if (e.e === 'throw') nades++;
-  if (e.e === 'matchEnd') { console.log('FIM DE PARTIDA:', e.win); done = true; }
-};
-m.start();
-const t0 = Date.now();
-let ticks = 0;
-while (!done && ticks < 64 * 60 * 60) { m.tick(); ticks++; }
-const ms = Date.now() - t0;
-console.log({ reasons, plants, defuses, kills, hs, nades, wallbangs, killW });
-console.log(`simulados ${(ticks / 64).toFixed(0)}s de jogo em ${ms}ms (${((ticks / ms) * 1000 / 64).toFixed(0)}x tempo real)`);
-console.log([...m.players.values()].map((p) => `${p.name}[${p.team}] $${p.money} ${p.kills}/${p.deaths}`).join(' | '));
+function run(mode: ModeId, map: MapId, rounds: number, diff: number, verbose: boolean) {
+  const m = new Match({ botsPerTeam: 5, difficulty: diff, maxRounds: rounds, freezeTime: 2, mode, map });
+  if (m.mode.respawn) m.mode = { ...m.mode, timeLimit: 120 };
+  const reasons: Record<string, number> = {};
+  let plants = 0, defuses = 0, kills = 0, hs = 0, nades = 0, done = false, best = '', win = '';
+  const orig = m.broadcast.bind(m);
+  m.broadcast = (e: GameEvent) => {
+    orig(e);
+    if (e.e === 'roundEnd') { reasons[e.reason] = (reasons[e.reason] ?? 0) + 1; if (verbose) console.log(`  round ${m.round}: ${e.win} (${e.reason}) T ${m.score.T} x ${m.score.CT} CT`); }
+    if (e.e === 'planted') plants++;
+    if (e.e === 'defused') defuses++;
+    if (e.e === 'kill') { kills++; if (e.hs) hs++; }
+    if (e.e === 'throw') nades++;
+    if (e.e === 'matchEnd') { done = true; best = e.best ?? ''; win = e.win; }
+  };
+  m.start();
+  const t0 = Date.now();
+  let ticks = 0;
+  while (!done && ticks < 64 * 60 * 40) { m.tick(); ticks++; }
+  const stuck = [...m.players.values()].filter((p) => p.alive && Math.hypot(p.vel.x, p.vel.z) < 0.1).length;
+  const lvl = Math.max(...[...m.players.values()].map((p) => p.level));
+  return { mode, map, done, win, best, reasons, plants, defuses, kills, hs, nades, gameS: Math.round(ticks / 64), ms: Date.now() - t0, players: m.players.size, stuck, lvl };
+}
+
+const a = process.argv.slice(2);
+if (a[0] === 'all') {
+  let bad = 0;
+  for (const mode of MODE_LIST) for (const { id } of MAP_LIST) {
+    const r = run(mode, id, mode === 'competitive' ? 6 : 6, 2, false);
+    const ok = r.done && r.kills > 0 && (!['competitive', 'casual'].includes(mode) || r.plants > 0) && (mode !== 'retakes' || Object.keys(r.reasons).length > 0);
+    if (!ok) bad++;
+    console.log(`${ok ? 'ok ' : 'ERR'} ${mode.padEnd(11)} ${id.padEnd(7)} jogadores=${r.players} fim=${r.done} venc=${r.win}${r.best ? '/' + r.best : ''} kills=${r.kills} hs=${r.hs} plant=${r.plants} defuse=${r.defuses} nades=${r.nades} motivos=${JSON.stringify(r.reasons)}${mode === 'armsrace' ? ' nivelMax=' + (r.lvl + 1) : ''} ${r.gameS}s/${r.ms}ms`);
+  }
+  process.exit(bad ? 1 : 0);
+} else {
+  const r = run((a[2] as ModeId) ?? 'competitive', (a[3] as MapId) ?? 'sahel', Number(a[0] ?? 8), Number(a[1] ?? 2), true);
+  console.log(r);
+}

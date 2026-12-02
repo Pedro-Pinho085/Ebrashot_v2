@@ -19,6 +19,7 @@ interface FireFx { id: number; group: THREE.Group; flames: THREE.Sprite[]; scorc
 
 const MAT_PARTICLE: Record<Mat, number> = {
   sand: 0xcfae78, stone: 0xb7a27c, wood: 0x8a5a2e, metal: 0xffd27a, tile: 0xcbb592, plaster: 0xe5d4ae, brick: 0xa86a48,
+  snow: 0xf2f6fa, concrete: 0xa3a39e, grass: 0x6f7a4a,
 };
 
 /** Efeitos com object pooling: traçantes, decals, partículas, flashes, explosões, fumaça e fogo. */

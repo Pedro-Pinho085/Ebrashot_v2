@@ -48,6 +48,8 @@ export class BotBrain {
   roleSite: 'A' | 'B' = 'A';
   prevFire = false;
   wantWpn: WeaponId | '' = '';
+  /** nó de destino quando perambula (modos com renascimento) */
+  roamNode = -1;
 
   constructor(public diff: number) {
     this.p = DIFFS[clamp(Math.round(diff), 0, 3)];
@@ -58,8 +60,16 @@ export class BotBrain {
     this.aimYaw = me.yaw; this.aimPitch = 0; this.nadeThrow = null; this.nadeCooldown = 3;
     this.startDelay = Math.random() * 2.5;
     this.holdIdx = Math.floor(Math.random() * 4);
-    this.roleSite = me.team === 'CT' ? (ctIndex % 2 === 0 ? 'A' : 'B') : m.plan.site;
+    const sites = m.mode.sites;
+    this.roleSite = me.team === 'CT' ? sites[ctIndex % sites.length] : m.plan.site;
     this.ox = (Math.random() - 0.5) * 1.0; this.oz = (Math.random() - 0.5) * 1.0;
+  }
+
+  /** Chamado a cada nascimento (inclusive renascimentos no mata-mata). */
+  onSpawn(m: Match, me: ServerPlayer) {
+    this.target = 0; this.path = []; this.goalKey = ''; this.roamNode = -1; this.nadeThrow = null;
+    this.aimYaw = me.yaw; this.aimPitch = 0;
+    if (m.mode.respawn) { this.startDelay = 0; this.lastSeenPos = null; this.heardPos = null; }
   }
 
   onDamaged(att: ServerPlayer, time: number) {
@@ -178,6 +188,11 @@ export class BotBrain {
       const goal = this.chooseGoal(m, me, now);
       const res = this.followGoal(m, me, goal);
       moveDir = res.dir;
+      if (m.mode.respawn && (res.arrived || (goal.kind === 'none' && m.phase === 'live'))) {
+        // chegou ao ponto de patrulha/caça: escolhe outro
+        this.roamNode = -1;
+        if (goal.kind === 'pos') { this.lastSeenPos = null; this.heardPos = null; }
+      }
       if (res.arrived) {
         if (goal.kind !== 'none' && me.inv.c4 && m.siteAt(me.pos)) { cmd.wpn = 'c4'; if (me.weapon === 'c4') { fire = true; } }
         if (m.bomb.st === 'planted' && me.team === 'CT' && Math.hypot(m.bomb.pos.x - me.pos.x, m.bomb.pos.z - me.pos.z) < 1.4) {
@@ -201,7 +216,10 @@ export class BotBrain {
           this.holdLookT -= DT;
           if (this.holdLookT <= 0) {
             this.holdLookT = 1.2 + Math.random() * 2;
-            const base = me.team === 'CT' ? 0 : Math.PI;
+            // olha na direção de onde o inimigo vem
+            const ez = m.map.spawnZones[me.team === 'CT' ? 'T' : 'CT'];
+            const ex = (ez.x0 + ez.x1) / 2 - me.pos.x, ezz = (ez.z0 + ez.z1) / 2 - me.pos.z;
+            const base = Math.atan2(-ex, -ezz);
             this.holdLookYaw = base + (Math.random() - 0.5) * 2.4;
           }
           this.turnTo(this.holdLookYaw, -0.02, 0.25);
@@ -268,7 +286,7 @@ export class BotBrain {
     let best: ServerPlayer | null = null, bd = Infinity;
     const blind = now < me.flashEnd - 0.6;
     for (const o of m.players.values()) {
-      if (!o.alive || o.team === me.team) continue;
+      if (!o.alive || !m.isEnemy(me, o)) continue;
       const dx = o.pos.x - e.x, dz = o.pos.z - e.z;
       const d = Math.hypot(dx, dz);
       if (d > 90) continue;
@@ -282,7 +300,7 @@ export class BotBrain {
       if (d < bd) { bd = d; best = o; }
     }
     for (const n of m.noises) {
-      if (n.team === me.team || now - n.time > 0.3) continue;
+      if ((m.mode.ffa ? n.id === me.id : n.team === me.team) || now - n.time > 0.3) continue;
       if (Math.hypot(n.pos.x - me.pos.x, n.pos.z - me.pos.z) < 35) { this.heardPos = { ...n.pos }; this.heardTime = now; }
     }
     if (best) {
@@ -297,6 +315,14 @@ export class BotBrain {
     const map = m.map;
     if (m.phase !== 'live' && m.phase !== 'post') return { kind: 'none' };
     if (m.roundElapsed < this.startDelay) return { kind: 'none' };
+    if (m.mode.respawn) {
+      // mata-mata / corrida armamentista: caça o último inimigo visto/ouvido ou patrulha o mapa
+      const hunt = this.lastSeenPos && now - this.lastSeenTime < 5 ? this.lastSeenPos : this.heardPos && now - this.heardTime < 4 ? this.heardPos : null;
+      if (hunt) return { kind: 'pos', pos: hunt, node: m.nav.nearest(hunt) };
+      const nodes = map.nav.nodes;
+      if (this.roamNode < 0 || this.roamNode >= nodes.length) this.roamNode = Math.floor(Math.random() * nodes.length);
+      return { kind: 'node', node: this.roamNode };
+    }
     const bomb = m.bomb;
     if (me.team === 'T') {
       if (bomb.st === 'planted') {
@@ -331,7 +357,7 @@ export class BotBrain {
 
   private followGoal(m: Match, me: ServerPlayer, goal: Goal): { dir: V3 | null; arrived: boolean } {
     if (goal.kind === 'none') { this.path = []; this.goalKey = ''; return { dir: null, arrived: false }; }
-    const key = goal.kind === 'node' ? 'n' + goal.node : `p${Math.round(goal.pos.x)},${Math.round(goal.pos.z)}`;
+    const key = goal.kind === 'node' ? 'n' + goal.node : `p${Math.round(goal.pos.x / 3)},${Math.round(goal.pos.z / 3)}`;
     if (key !== this.goalKey || this.path.length === 0) {
       this.goalKey = key;
       const from = m.nav.nearest(me.pos);

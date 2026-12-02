@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { DT, type Team, TICK_RATE } from '../shared/constants';
-import { buildMap, inRect } from '../shared/map';
+import { type MapData, inRect } from '../shared/map';
+import { buildMap } from '../shared/maps';
+import { MODES, type ModeDef, ARMS_RACE } from '../shared/modes';
 import { type V3, DEG, angleDiff, clamp, dirFromAngles, lerp } from '../shared/math';
 import {
   type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer,
@@ -33,8 +35,9 @@ export class Game {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
-  private map = buildMap();
-  private world = new World(this.map);
+  private map: MapData;
+  private world: World;
+  private mode: ModeDef;
   private effects: Effects;
   private vm = new ViewModel();
   private hud: Hud;
@@ -202,6 +205,9 @@ export class Game {
     this.settings = opts.settings;
     this.conn = opts.conn;
     this.audio = opts.audio;
+    this.map = buildMap(opts.conn.map);
+    this.world = new World(this.map);
+    this.mode = MODES[opts.conn.mode] ?? MODES.competitive;
     this.interpDelay = this.conn.offline ? 1.5 : 7;
     const canvas = document.createElement('canvas');
     canvas.className = 'game-canvas';
@@ -227,9 +233,10 @@ export class Game {
     this.renderer.autoClear = false;
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, 1, 0.1, 520);
     this.camera.rotation.order = 'YXZ';
-    this.scene.fog = new THREE.Fog(0xead7b4, 80, 260);
-    this.scene.add(new THREE.HemisphereLight(0xfff3dd, 0x8a6c48, 1.55));
-    const sun = new THREE.DirectionalLight(0xfff0d2, 2.1);
+    const th = this.map.theme;
+    this.scene.fog = new THREE.Fog(th.fog, 80, 260);
+    this.scene.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
+    const sun = new THREE.DirectionalLight(th.sun, th.sunIntensity);
     sun.position.set(60, 120, 37.5);
     // sombra cobre o mapa inteiro (bounds ±48 x ±58) com folga
     const sc = sun.shadow.camera;
@@ -453,7 +460,7 @@ export class Game {
       const r = this.interp(this.spectateId);
       if (r && r.p.a) return r;
     }
-    const mates = this.snap.players.filter((p) => p.a && p.tm === this.team && p.id !== this.snap!.you);
+    const mates = this.snap.players.filter((p) => p.a && this.isFriend(p) && p.id !== this.snap!.you);
     if (!mates.length) return null;
     this.spectateId = mates[0].id;
     return this.interp(this.spectateId);
@@ -461,7 +468,7 @@ export class Game {
 
   private nextSpectate() {
     if (!this.snap || this.predicted?.alive) return;
-    const mates = this.snap.players.filter((p) => p.a && p.tm === this.team && p.id !== this.snap!.you);
+    const mates = this.snap.players.filter((p) => p.a && this.isFriend(p) && p.id !== this.snap!.you);
     if (!mates.length) return;
     const i = mates.findIndex((m) => m.id === this.spectateId);
     this.spectateId = mates[(i + 1) % mates.length].id;
@@ -520,7 +527,7 @@ export class Game {
         m.root.position.y = r.pos.y + 0.12 * k;
       }
       // nametag só para aliados
-      const friend = pn.tm === this.team;
+      const friend = this.isFriend(pn);
       if (friend && pn.a) {
         if (!m.tag) { m.tag = makeTextSprite(pn.n, pn.tm === 'T' ? '#f2c060' : '#7ab4ff'); m.tag.position.y = 2.15; m.root.add(m.tag); }
         m.tag.visible = !specId || pn.id !== specId;
@@ -624,7 +631,7 @@ export class Game {
         let hitPlayer = false;
         if (this.snap) {
           for (const pn of this.snap.players) {
-            if (!pn.a || pn.id === this.snap.you || pn.tm === this.team) continue;
+            if (!pn.a || pn.id === this.snap.you || this.isFriend(pn)) continue;
             const r = this.interp(pn.id);
             if (!r) continue;
             const h = hitTestPlayer(i.origin, i.dir, end, { x: r.pos.x, y: r.pos.y, z: r.pos.z, yaw: r.yaw, duck: r.duck });
@@ -669,7 +676,7 @@ export class Game {
     const maxT = wall ? wall.t : 200;
     let on = false;
     for (const pn of this.snap.players) {
-      if (!pn.a || pn.tm === this.team || pn.id === this.snap.you) continue;
+      if (!pn.a || this.isFriend(pn) || pn.id === this.snap.you) continue;
       const r = this.interp(pn.id);
       if (!r) continue;
       const h = hitTestPlayer(o, d, maxT, { x: r.pos.x, y: r.pos.y, z: r.pos.z, yaw: r.yaw, duck: r.duck });
@@ -730,7 +737,7 @@ export class Game {
         if (e.v === you) {
           const p = this.predicted?.pos;
           this.deathPos = p ? { ...p } : null;
-          this.spectateId = k && k.tm === this.team ? k.id : 0;
+          this.spectateId = k && this.isFriend(k) ? k.id : 0;
           this.hud.closeBuy();
           this.hud.toast(k && e.k !== you ? `Eliminado por ${k.n}${e.hs ? ' (headshot)' : ''}` : 'Você morreu');
         }
@@ -764,10 +771,10 @@ export class Game {
       case 'defused': this.hud.banner('BOMBA DESARMADA', 'CT', 3); break;
       case 'plantStart': case 'defuseStart': this.audio.plantBeep(this.posOf(e.id)); break;
       case 'roundStart': {
-        this.hud.banner(`ROUND ${e.round}`, '', 2.5);
+        this.hud.banner(this.mode.respawn ? this.mode.name.toUpperCase() : `ROUND ${e.round}`, '', 2.5);
         this.audio.jingle('start');
-        const myTeam = this.snap?.team;
-        this.input.yaw = myTeam === 'CT' ? Math.PI : 0; this.input.pitch = 0;
+        const myTeam = this.snap?.team ?? 'T';
+        this.input.yaw = this.conn.offline && this.me ? this.me.st.yaw : this.map.spawnYaw[myTeam]; this.input.pitch = 0;
         this.spectateId = 0; this.deathPos = null;
         for (const m of this.models.values()) m.deadT = 0;
         this.visOffset.set(0, 0, 0);
@@ -781,7 +788,12 @@ export class Game {
         this.audio.jingle(e.win === this.team ? 'win' : 'lose');
         break;
       }
-      case 'matchEnd': this.hud.banner(e.win === 'draw' ? 'EMPATE' : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}</small>`, e.win === 'draw' ? '' : e.win, 8); break;
+      case 'matchEnd': {
+        const me = this.snap?.players.find((p) => p.id === this.snap?.you);
+        if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
+        else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
+        break;
+      }
       case 'halftime': this.hud.banner('INTERVALO<small>Troca de lados</small>', '', 4); break;
       case 'buy': if (e.ok) this.audio.ui('buy'); else { this.audio.ui('deny'); this.hud.toast(e.reason ?? 'Compra negada'); } break;
       case 'pickup': if (e.id === you) this.audio.ui('pickup'); break;
@@ -792,6 +804,9 @@ export class Game {
       default: break;
     }
   }
+
+  /** Aliado? (no mata-mata ninguém é aliado) */
+  private isFriend(p: PlayerNet) { return !this.mode.ffa && p.tm === this.team; }
 
   // ---------------------------------------------------------------- HUD
   private updateHud(dt: number) {
@@ -825,16 +840,22 @@ export class Game {
     const slot = st ? slotState(st) : null;
     let hint = '';
     if (alive && st && snap && me) {
-      const site = inRect(this.map.sites.A, st.pos.x, st.pos.z) || inRect(this.map.sites.B, st.pos.x, st.pos.z);
+      const site = this.mode.sites.some((k) => inRect(this.map.sites[k], st.pos.x, st.pos.z));
       if (st.inv.c4 && site && snap.round.phase === 'live') hint = this.mobile ? 'Segure USAR para plantar a C4' : 'Segure E (ou clique com a C4) para plantar';
-      else if (st.inv.c4 && snap.round.phase === 'live') hint = 'Leve a C4 até o Bombsite A ou B';
+      else if (st.inv.c4 && snap.round.phase === 'live') hint = this.mode.sites.length === 1 ? 'Leve a C4 até o Bombsite A' : 'Leve a C4 até o Bombsite A ou B';
+      if (this.mode.id === 'armsrace') {
+        const lvl = me.lvl ?? 0;
+        const next = ARMS_RACE[lvl + 1];
+        hint = `Arma ${lvl + 1}/${ARMS_RACE.length}${next ? ` · próxima: ${WEAPONS[next].name}` : ' · mate com a faca para vencer!'}`;
+      }
       if (snap.bomb.st === 'planted' && this.team === 'CT' && Math.hypot(snap.bomb.x - st.pos.x, snap.bomb.z - st.pos.z) < 2.2) hint = this.mobile ? 'Segure USAR para desarmar' : 'Segure E para desarmar';
       if (me.canBuy && !this.hud.buyOpen && snap.round.phase === 'freeze') hint = this.mobile ? 'Toque em $ para comprar' : 'Pressione B para comprar';
     }
     let spectating = '';
     if (!alive && snap) {
       const sp = this.spectateId ? snap.players.find((p) => p.id === this.spectateId) : null;
-      spectating = sp && sp.a ? `Assistindo: ${sp.n} · ${this.mobile ? 'toque em atirar' : 'clique'} para trocar` : 'Aguardando o próximo round';
+      spectating = me && me.respawnIn >= 0 ? `Renascendo em ${Math.ceil(me.respawnIn)}s`
+        : sp && sp.a ? `Assistindo: ${sp.n} · ${this.mobile ? 'toque em atirar' : 'clique'} para trocar` : 'Aguardando o próximo round';
     }
     // mira: converte ângulos em pixels de tela usando o FOV atual
     const focal = (window.innerHeight / 2) / Math.tan((this.camera.fov * DEG) / 2);
@@ -860,12 +881,12 @@ export class Game {
       fps: this.settings.showFps ? this.fps : 0, ping: Math.round(this.conn.rtt),
       spreadPx, recoilX, recoilY, weaponGapPx, specActive,
     }, snap);
-    if (this.hud.buyOpen && me && snap && this.team) this.hud.renderBuy(this.team, me.money, me.armor, me.helmet, snap.round.buyLeft);
+    if (this.hud.buyOpen && me && snap && this.team) this.hud.renderBuy(this.team, me.money, me.armor, me.helmet, snap.round.buyLeft, this.mode.buy === 'free');
     if (this.hud.buyOpen && me && !me.canBuy) { this.hud.closeBuy(); this.relock(); }
     if (snap && st) {
       const plist = snap.players.map((p) => { const r = this.interp(p.id); return { p, pos: r?.pos ?? { x: p.x, y: p.y, z: p.z }, yaw: r?.yaw ?? p.yw }; });
       const cpos = alive ? st.pos : { x: this.camera.position.x, y: 0, z: this.camera.position.z };
-      this.hud.drawRadar(cpos, alive ? this.input.yaw : this.camera.rotation.y, this.team, plist, snap.bomb, snap.you);
+      this.hud.drawRadar(cpos, alive ? this.input.yaw : this.camera.rotation.y, this.mode.ffa ? null : this.team, plist, snap.bomb, snap.you);
     }
     const showClick = !this.mobile && !document.pointerLockElement && !this.hud.buyOpen && !this.pauseEl;
     this.clickEl.classList.toggle('on', showClick);
@@ -883,7 +904,7 @@ export class Game {
     const me = this.me;
     if (!me || !this.team || !this.snap) return;
     if (!me.canBuy) { this.hud.toast('Fora da zona ou do tempo de compra'); this.audio.ui('deny'); return; }
-    this.hud.openBuy(this.team, me.money, me.armor, me.helmet, this.snap.round.buyLeft);
+    this.hud.openBuy(this.team, me.money, me.armor, me.helmet, this.snap.round.buyLeft, this.mode.buy === 'free');
     if (document.pointerLockElement) document.exitPointerLock();
   }
 

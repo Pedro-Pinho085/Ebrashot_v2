@@ -27,6 +27,7 @@ function colorize(g: THREE.BufferGeometry, base: number, minY: number, maxY: num
 export function buildMapMesh(map: MapData): THREE.Group {
   const group = new THREE.Group();
   const parts: THREE.BufferGeometry[] = [];
+  const th = map.theme;
   let seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
@@ -44,26 +45,26 @@ export function buildMapMesh(map: MapData): THREE.Group {
       const cap = new THREE.BoxGeometry(w + 0.24, 0.22, d + 0.24).toNonIndexed();
       cap.deleteAttribute('uv');
       cap.translate((b.min.x + b.max.x) / 2, b.max.y + 0.05, (b.min.z + b.max.z) / 2);
-      colorize(cap, 0xe8d6b0, 0, 1, false, 0);
+      colorize(cap, th.cornice, 0, 1, false, 0);
       parts.push(cap);
       const addWin = (x: number, z: number, nx: number, nz: number) => {
         const ww = 1.1, wh = 1.4;
         const wg = new THREE.BoxGeometry(nx ? 0.06 : ww, wh, nz ? 0.06 : ww).toNonIndexed();
         wg.deleteAttribute('uv');
         wg.translate(x + nx * 0.03, 3.1, z + nz * 0.03);
-        colorize(wg, rnd() < 0.5 ? 0x3b2c20 : 0x2f4a5a, 0, 1, false, 0);
+        colorize(wg, rnd() < 0.5 ? th.windows[0] : th.windows[1], 0, 1, false, 0);
         parts.push(wg);
         const sill = new THREE.BoxGeometry(nx ? 0.14 : ww + 0.2, 0.1, nz ? 0.14 : ww + 0.2).toNonIndexed();
         sill.deleteAttribute('uv');
         sill.translate(x + nx * 0.06, 2.35, z + nz * 0.06);
-        colorize(sill, 0xd9c49c, 0, 1, false, 0);
+        colorize(sill, th.sill, 0, 1, false, 0);
         parts.push(sill);
       };
       for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const L = nx ? d : w;
         if (L < 4) continue;
         for (let s = 2; s < L - 1.5; s += 4) {
-          if (rnd() < 0.45) continue;
+          if (rnd() >= th.windowRate) continue;
           if (nx) addWin(nx > 0 ? b.max.x : b.min.x, b.min.z + s, nx, 0);
           else addWin(b.min.x + s, nz > 0 ? b.max.z : b.min.z, 0, nz);
         }
@@ -97,14 +98,14 @@ export function buildMapMesh(map: MapData): THREE.Group {
     const g = new THREE.ConeGeometry(18 + rnd() * 16, h, 5).toNonIndexed();
     g.deleteAttribute('uv');
     g.translate(Math.cos(a) * r, h / 2 - 2, Math.sin(a) * r);
-    colorize(g, 0xc79a62, -2, h, false, (rnd() - 0.5) * 0.15);
+    colorize(g, th.hills, -2, h, false, (rnd() - 0.5) * 0.15);
     parts.push(g);
   }
   // chão externo
   // subdividido: triângulos gigantes geram artefatos de clipping/precisão em GPUs móveis
   const ground = new THREE.PlaneGeometry(500, 500, 25, 25).toNonIndexed();
   ground.deleteAttribute('uv'); ground.rotateX(-Math.PI / 2); ground.translate(0, -0.05, 0);
-  colorize(ground, 0xc9a56c, 0, 1, false, 0);
+  colorize(ground, th.ground, 0, 1, false, 0);
   parts.push(ground);
 
   const merged = mergeGeometries(parts, false)!;
@@ -123,20 +124,25 @@ export function buildMapMesh(map: MapData): THREE.Group {
     if (floor) m.rotation.z = rotY;
     group.add(m);
   };
-  decal(T.letterA, map.siteCenters.A.x, 0.03, map.siteCenters.A.z, 5, 0, true);
-  decal(T.letterB, map.siteCenters.B.x, 0.03, map.siteCenters.B.z, 5, 0, true);
+  // letra pintada no chão de cada bombsite (em cima de plataformas, se houver)
+  const floorY = (x: number, z: number) => {
+    let y = 0;
+    for (const b of map.boxes) if (b.vis && b.max.y <= 2 && x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z) y = Math.max(y, b.max.y);
+    return y;
+  };
+  for (const k of ['A', 'B'] as const) {
+    const c = map.siteCenters[k];
+    decal(k === 'A' ? T.letterA : T.letterB, c.x, floorY(c.x, c.z) + 0.03, c.z, 5, 0, true);
+  }
   // placas nas paredes indicando direção
-  decal(T.letterA, 45.9, 2.5, 34, 2.4, -Math.PI / 2, false);
-  decal(T.letterB, -45.9, 2.5, 34, 2.4, Math.PI / 2, false);
-  decal(T.letterA, 5.9, 2.4, -26, 2.2, -Math.PI / 2, false);
-  decal(T.letterB, -5.9, 2.4, -26, 2.2, Math.PI / 2, false);
+  for (const sg of map.signs) decal(sg.letter === 'A' ? T.letterA : T.letterB, sg.x, sg.y, sg.z, sg.size, sg.rotY, false);
 
   // céu em gradiente
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(400, 16, 8),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false,
-      uniforms: { top: { value: new THREE.Color(0x5d9ad6) }, bottom: { value: new THREE.Color(0xf2d9b0) } },
+      uniforms: { top: { value: new THREE.Color(th.skyTop) }, bottom: { value: new THREE.Color(th.skyBottom) } },
       vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
       fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying float h; void main(){ gl_FragColor = vec4(mix(bottom, top, smoothstep(-0.05, 0.45, h)), 1.0);} ',
     }),

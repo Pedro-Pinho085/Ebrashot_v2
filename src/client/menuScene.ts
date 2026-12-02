@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Team } from '../shared/constants';
-import { buildMap } from '../shared/map';
+import { buildMap } from '../shared/maps';
 import type { WeaponId } from '../shared/weapons';
 import { buildMapMesh } from './render/mapMesh';
 import { type CharacterModel, buildCharacter, poseCharacter, setCharacterWeapon } from './render/models';
@@ -53,7 +53,7 @@ export class MenuScene {
     const rim = new THREE.DirectionalLight(0xffe2b8, 1.4);
     rim.name = 'rim';
     this.scene.add(rim, rim.target);
-    const map = buildMapMesh(buildMap());
+    const map = buildMapMesh(buildMap('sahel'));
     map.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material instanceof THREE.MeshLambertMaterial) o.receiveShadow = true; });
     this.scene.add(map);
 

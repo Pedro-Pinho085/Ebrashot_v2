@@ -1,5 +1,7 @@
 import type { Team } from '../shared/constants';
 import { Match } from '../shared/match';
+import type { MapId } from '../shared/maps';
+import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
 import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, SquadState, SquadTeam } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
@@ -9,6 +11,8 @@ export interface Connection {
   rtt: number;
   roomCode?: string;
   roomName?: string;
+  mode: ModeId;
+  map: MapId;
   onSnapshot: (s: Snapshot) => void;
   onClose: (reason: string) => void;
   sendCmd(c: Cmd): void;
@@ -28,8 +32,12 @@ export class LocalConnection implements Connection {
   onSnapshot: (s: Snapshot) => void = () => {};
   onClose: (reason: string) => void = () => {};
 
-  constructor(name: string, opts: { bots: number; difficulty: number; maxRounds: number; team?: Team }) {
-    this.match = new Match({ botsPerTeam: opts.bots, difficulty: opts.difficulty, maxRounds: opts.maxRounds });
+  mode: ModeId;
+  map: MapId;
+
+  constructor(name: string, opts: { bots: number; difficulty: number; maxRounds?: number; team?: Team; mode: ModeId; map: MapId }) {
+    this.mode = opts.mode; this.map = opts.map;
+    this.match = new Match({ botsPerTeam: opts.bots, difficulty: opts.difficulty, maxRounds: opts.maxRounds, mode: opts.mode, map: opts.map });
     const me = this.match.addPlayer(name, false, opts.team);
     this.meId = me.id;
     this.match.start();
@@ -76,9 +84,13 @@ export function listRooms(url: string): Promise<RoomInfo[]> {
   });
 }
 
+interface WsMeta { code?: string; room?: string; mode: ModeId; map: MapId }
+
 /** Conexão online: envia comandos em lote, recebe snapshots autoritativos. */
 export class WsConnection implements Connection {
   offline = false;
+  mode: ModeId = 'competitive';
+  map: MapId = 'sahel';
   rtt = 0;
   roomCode?: string;
   roomName?: string;
@@ -104,10 +116,12 @@ export class WsConnection implements Connection {
     }
   }
 
-  private constructor(ws: WebSocket, meta?: { code?: string; room?: string }) {
+  private constructor(ws: WebSocket, meta: WsMeta) {
     this.ws = ws;
-    this.roomCode = meta?.code;
-    this.roomName = meta?.room;
+    this.roomCode = meta.code;
+    this.roomName = meta.room;
+    this.mode = meta.mode;
+    this.map = meta.map;
     ws.onmessage = (ev) => this.handle(JSON.parse(ev.data) as ServerMsg);
     ws.onclose = () => { if (!this.closed) this.onClose('Conexão encerrada pelo servidor'); this.closed = true; };
     ws.onerror = () => { if (!this.closed) this.onClose('Erro de conexão com o servidor'); this.closed = true; };
@@ -115,19 +129,19 @@ export class WsConnection implements Connection {
   }
 
   /** Reaproveita um WebSocket já aberto vindo do lobby de squad. */
-  static fromSocket(ws: WebSocket, code?: string, room?: string): WsConnection {
-    return new WsConnection(ws, { code, room });
+  static fromSocket(ws: WebSocket, meta: WsMeta): WsConnection {
+    return new WsConnection(ws, meta);
   }
 
-  static connect(url: string, room: string, name: string, bots: number, diff: number): Promise<WsConnection> {
+  static connect(url: string, room: string, name: string, bots: number, diff: number, mode: ModeId, map: MapId, rounds?: number): Promise<WsConnection> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
       const to = setTimeout(() => { ws.close(); reject(new Error('Tempo esgotado ao conectar')); }, 6000);
-      ws.onopen = () => ws.send(JSON.stringify({ t: 'join', room, name, bots, diff } satisfies ClientMsg));
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'join', room, name, bots, diff, mode, map, rounds } satisfies ClientMsg));
       ws.onerror = () => { clearTimeout(to); reject(new Error('Não foi possível conectar em ' + url)); };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data) as ServerMsg;
-        if (m.t === 'welcome') { clearTimeout(to); resolve(new WsConnection(ws, { code: m.code, room: m.room })); }
+        if (m.t === 'welcome') { clearTimeout(to); resolve(new WsConnection(ws, { code: m.code, room: m.room, mode: m.mode, map: m.map })); }
         else if (m.t === 'error') { clearTimeout(to); reject(new Error(m.msg)); ws.close(); }
       };
     });
@@ -219,7 +233,7 @@ export class SquadSession {
           resolve({ mode: 'lobby', session: new SquadSession(ws, m.s) });
         } else if (m.t === 'started') {
           clearTimeout(to);
-          resolve({ mode: 'playing', conn: WsConnection.fromSocket(ws, m.code, m.room) });
+          resolve({ mode: 'playing', conn: WsConnection.fromSocket(ws, { code: m.code, room: m.room, mode: m.mode, map: m.map }) });
         } else if (m.t === 'error') {
           clearTimeout(to);
           reject(new Error(m.msg));
@@ -237,7 +251,7 @@ export class SquadSession {
       this.onChat({ from: m.from, team: m.team, text: m.text });
     } else if (m.t === 'started') {
       this.handedOff = true;
-      const conn = WsConnection.fromSocket(this.ws, m.code, m.room);
+      const conn = WsConnection.fromSocket(this.ws, { code: m.code, room: m.room, mode: m.mode, map: m.map });
       this.onStart(conn);
     } else if (m.t === 'kicked') {
       this.closed = true;

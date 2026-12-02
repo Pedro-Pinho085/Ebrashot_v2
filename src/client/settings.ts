@@ -1,5 +1,7 @@
 import type { Team } from '../shared/constants';
 import type { WeaponId } from '../shared/weapons';
+import { type MapId, isMapId } from '../shared/maps';
+import { type ModeId, isModeId } from '../shared/modes';
 import { type CrosshairCfg, DEFAULT_CROSSHAIR, sanitizeCrosshair } from './crosshair';
 
 export type GfxPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
@@ -32,6 +34,9 @@ export interface Settings extends GfxCore {
   difficulty: number;
   botsPerTeam: number;
   maxRounds: number;
+  /** modo e mapa escolhidos na tela Jogar */
+  mode: ModeId;
+  mapId: MapId;
   showFps: boolean;
   xh: CrosshairCfg;
   invertY: boolean;
@@ -90,6 +95,8 @@ export const DEFAULT_SETTINGS: Settings = {
   difficulty: 1,
   botsPerTeam: 5,
   maxRounds: 24,
+  mode: 'competitive',
+  mapId: 'sahel',
   showFps: true,
   xh: { ...DEFAULT_CROSSHAIR },
   invertY: false,
@@ -138,6 +145,8 @@ export function loadSettings(): Settings {
         s.gDynRes = o.quality === 'auto';
       }
       s.xh = sanitizeCrosshair(s.xh);
+      if (!isModeId(s.mode)) s.mode = 'competitive';
+      if (!isMapId(s.mapId)) s.mapId = 'sahel';
       delete (s as any).crosshairColor;
       delete (s as any).quality;
       return s;

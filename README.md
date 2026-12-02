@@ -24,16 +24,46 @@ O servidor sobe em `http://localhost:3000` (a porta muda com `PORT=8080 npm star
 
 1. Abra o jogo, clique em **JOGAR → Multiplayer · Squad**.
 2. Clique em **Criar Squad** para gerar um **código de 6 caracteres** (ex.: `K7M9P2`) e um **link de convite** (`?squad=K7M9P2`).
-3. No lobby do squad, cada jogador escolhe **TR / CT / Auto**, o líder configura **bots por time (0 a 5)**, dificuldade, rounds e se a sala é **Privada** ou **Pública**, e clica em **INICIAR PARTIDA**. Amigos também podem entrar no meio da partida com o mesmo código (também exibido no menu `Esc`).
+3. No lobby do squad, cada jogador escolhe **TR / CT / Auto**, o líder configura **modo**, **mapa**, **bots por time (0 a 5)**, dificuldade, rounds e se a sala é **Privada** ou **Pública**, e clica em **INICIAR PARTIDA**. Amigos também podem entrar no meio da partida com o mesmo código (também exibido no menu `Esc`).
 4. **Entre máquinas na internet:**
    - **Rápido para testar entre amigos:** rode `npm run build && npm start` na sua máquina e exponha a porta 3000 com um túnel HTTPS (ex.: `cloudflared tunnel --url http://localhost:3000`), enviando o link gerado + código do squad.
    - **Produção / escalar jogadores:** hospede o projeto (build `npm run build`, start `npm start`, porta via `PORT`) em qualquer provedor Node (Render, Fly.io, Railway ou VPS). O jogo conecta automaticamente em `wss://<seu-dominio>/ws`.
 
 Outros scripts:
 
-- `npm run sim -- 8 2` simula sem render uma partida de 8 rounds só com bots (dificuldade 2) e imprime placar, plantios, desarmes e kills.
+- `npm run sim -- 8 2 wingman vila` simula sem render uma partida só com bots (rounds, dificuldade, modo, mapa) e imprime placar, plantios, desarmes e kills.
+- `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar.
+- `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
 - `npm run test:mp` conecta dois clientes WebSocket num servidor já rodando e verifica sincronização, ack de comandos e replicação.
 - `npm run typecheck` roda só a verificação de tipos.
+
+## Mapas e modos
+
+Escolha na tela **Jogar**. Um squad novo começa com o modo e o mapa escolhidos ali, e o líder pode trocá-los no lobby antes de iniciar. Quem entra num squad existente herda o modo e o mapa dele. No Wingman e na Retomada o squad aceita no máximo 4 e 7 humanos, respectivamente.
+
+**Mapas** (todos originais e gerados por código):
+
+| Mapa | Tema | Destaques |
+|---|---|---|
+| Sahel | Deserto | Meio com portas, túnel coberto e passarela |
+| Porto | Docas | Contêineres, corredores longos, meio aberto |
+| Vila | Vilarejo | Compacto, vielas e praça com fonte (bom para Wingman) |
+| Usina | Industrial | Corredores cobertos e salão central com máquinas |
+| Gelo | Neve | Campo aberto com cabanas, spawns em cantos opostos |
+| Templo | Selva | Bombsite A elevado com escadaria, B entre colunas |
+
+**Modos:**
+
+| Modo | Regras |
+|---|---|
+| Competitivo | 5v5, economia, MR12 (vence quem fizer 13), C4 |
+| Casual | Colete, capacete e kit grátis, 45 s de compra, 15 rounds |
+| Wingman | 2v2, só o bombsite A, 16 rounds (vence quem fizer 9) |
+| Mata-mata | Todos contra todos, 10 min, renascimento em 2 s, armas grátis por 15 s após nascer |
+| Corrida Armamentista | Cada abate troca a arma pela próxima (16 níveis); vence quem matar com a faca |
+| Retomada | A C4 já começa plantada; 4 CT contra 3 TR com equipamento sorteado |
+
+A navegação dos bots é gerada automaticamente a partir da geometria de cada mapa (`src/shared/navgen.ts`), então um mapa novo precisa só da especificação em `src/shared/maps.ts`.
 
 ## Controles
 

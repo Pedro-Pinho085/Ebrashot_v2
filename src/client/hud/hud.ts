@@ -4,6 +4,8 @@ import type { V3 } from '../../shared/math';
 import type { PlayerNet, Snapshot } from '../../shared/protocol';
 import { type CrosshairCfg, drawCrosshair } from '../crosshair';
 import { type BuyItemId, SHOP, type ShopEntry, WEAPONS, priceFor } from '../../shared/weapons';
+import { MAP_LIST } from '../../shared/maps';
+import { MODES } from '../../shared/modes';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
@@ -268,8 +270,18 @@ export class Hud {
     }
     if (snap) {
       const r = snap.round;
-      this.set('.sc-t', String(r.sT));
-      this.set('.sc-ct', String(r.sCT));
+      // dinheiro só existe nos modos com economia
+      this.toggle('.money', 'hidden', MODES[r.mode]?.buy !== 'econ');
+      if (MODES[r.mode]?.ffa) {
+        // todos contra todos: seus abates x os do líder
+        const mine = snap.players.find((x) => x.id === snap.you)?.k ?? 0;
+        const top = Math.max(0, ...snap.players.map((x) => x.k));
+        this.set('.sc-t', String(mine));
+        this.set('.sc-ct', String(top));
+      } else {
+        this.set('.sc-t', String(r.sT));
+        this.set('.sc-ct', String(r.sCT));
+      }
       const planted = snap.bomb.st === 'planted';
       this.set('.tm', r.phase === 'freeze' ? fmtTime(r.left) : planted ? '' : fmtTime(r.left));
       this.toggle('.timer', 'freeze', r.phase === 'freeze');
@@ -325,7 +337,8 @@ export class Hud {
 
   // ---------------------------------------------------------------- loja (roda de compra)
   private buyCat = -1;
-  private buyArgs: [Team, number, number, boolean, number] = ['T', 0, 0, false, 0];
+  private buyArgs: [Team, number, number, boolean, number, boolean] = ['T', 0, 0, false, 0, false];
+  private cats: string[] = [...BUY_CATS];
   private buyItems: ShopEntry[] = [];
   private onBuyKey = (e: KeyboardEvent) => {
     if (!this.buyOpen) return;
@@ -333,16 +346,16 @@ export class Hud {
     if (n) {
       e.preventDefault();
       const i = Number(n[1]) - 1;
-      if (this.buyCat < 0) { if (i < BUY_CATS.length) this.enterCat(i); }
+      if (this.buyCat < 0) { if (i < this.cats.length) this.enterCat(i); }
       else if (i < this.buyItems.length) this.onBuy(this.buyItems[i].id);
     } else if ((e.code === 'Backspace' || e.code === 'Digit0') && this.buyCat >= 0) { e.preventDefault(); this.enterCat(-1); }
   };
 
-  openBuy(team: Team, money: number, armor: number, helmet: boolean, buyLeft: number) {
+  openBuy(team: Team, money: number, armor: number, helmet: boolean, buyLeft: number, free = false) {
     this.buyOpen = true;
     this.buyCat = -1;
     this.cache['buy'] = '';
-    this.renderBuy(team, money, armor, helmet, buyLeft);
+    this.renderBuy(team, money, armor, helmet, buyLeft, free);
     this.buyEl.classList.add('on');
     window.addEventListener('keydown', this.onBuyKey);
   }
@@ -358,9 +371,14 @@ export class Hud {
     this.renderBuy(...this.buyArgs);
   }
 
-  renderBuy(team: Team, money: number, armor: number, helmet: boolean, buyLeft: number) {
-    this.buyArgs = [team, money, armor, helmet, buyLeft];
-    const key = `${team}|${money}|${armor}|${helmet}|${this.buyCat}`;
+  renderBuy(team: Team, money: number, armor: number, helmet: boolean, buyLeft: number, free = false) {
+    this.buyArgs = [team, money, armor, helmet, buyLeft, free];
+    // no mata-mata tudo é grátis, mas sem granadas, kit ou Zeus
+    const allowed = (s: ShopEntry) => (!s.team || s.team === team) &&
+      (!free || !(s.id === 'kit' || s.id === 'zeus' || (s.id in WEAPONS && WEAPONS[s.id as keyof typeof WEAPONS].slot === 3)));
+    const cost = (id: BuyItemId) => (free ? 0 : priceFor(id, team, armor, helmet));
+    this.cats = BUY_CATS.filter((c) => SHOP.some((s) => s.category === c && allowed(s)));
+    const key = `${team}|${money}|${armor}|${helmet}|${this.buyCat}|${free}`;
     const left = buyLeft > 0 ? `Tempo de compra: ${Math.ceil(buyLeft)}s` : 'Tempo de compra esgotado';
     if (this.cache['buy'] === key) { this.set('.bw-left', left); return; }
     this.cache['buy'] = key;
@@ -370,16 +388,16 @@ export class Hud {
     let slices: Slice[];
     if (this.buyCat < 0) {
       this.buyItems = [];
-      slices = BUY_CATS.map((c, i) => {
-        const its = SHOP.filter((s) => s.category === c && (!s.team || s.team === team));
-        const min = Math.min(...its.map((s) => priceFor(s.id, team, armor, helmet)));
+      slices = this.cats.map((c, i) => {
+        const its = SHOP.filter((s) => s.category === c && allowed(s));
+        const min = Math.min(...its.map((s) => cost(s.id)));
         return { label: c, sub: `${its.length} itens`, poor: min > money, act: `cat:${i}` };
       });
     } else {
-      this.buyItems = SHOP.filter((s) => s.category === BUY_CATS[this.buyCat] && (!s.team || s.team === team));
+      this.buyItems = SHOP.filter((s) => s.category === this.cats[this.buyCat] && allowed(s));
       slices = this.buyItems.map((s) => {
-        const price = priceFor(s.id, team, armor, helmet);
-        return { label: name(s), sub: `$${price}`, poor: price > money, act: `item:${s.id}` };
+        const price = cost(s.id);
+        return { label: name(s), sub: free ? 'grátis' : `$${price}`, poor: price > money, act: `item:${s.id}` };
       });
     }
     const n = slices.length;
@@ -398,7 +416,7 @@ export class Hud {
         <text class="bw-sub" x="${x.toFixed(1)}" y="${(y + 18).toFixed(1)}">${esc(sl.sub)}</text>
       </g>`;
     }).join('');
-    const title = this.buyCat < 0 ? 'Loja' : BUY_CATS[this.buyCat];
+    const title = this.buyCat < 0 ? 'Loja' : this.cats[this.buyCat];
     const idle = this.buyCat < 0 ? 'Escolha uma categoria' : 'Clique no centro para voltar';
     this.buyEl.style.setProperty('--bw-font', n > 7 ? '15px' : n > 5 ? '17px' : '20px');
     this.buyEl.innerHTML = `<div class="bw-wrap">
@@ -430,15 +448,25 @@ export class Hud {
   showScore(on: boolean) { this.scoreOpen = on; this.scoreEl.classList.toggle('on', on); this.cache['sb'] = ''; }
 
   private renderScoreboard(s: Snapshot) {
+    const econ = MODES[s.round.mode]?.buy === 'econ';
     const rows = (t: Team) => s.players.filter((p) => p.tm === t).sort((a, b) => b.k - a.k || a.d - b.d).map((p) =>
-      `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${p.bot ? 'BOT' : p.ping}</td><td class="nm">${p.a ? '' : '<i class="skull">☠</i>'}${esc(p.n)}${p.c4 ? ' <b class="c4t">C4</b>' : ''}</td><td class="mo">${p.tm === s.team ? '$' + p.mo : ''}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
-    const head = '<tr><th class="pg">Ping</th><th class="nm">Jogador</th><th class="mo">Dinheiro</th><th>K</th><th>A</th><th>D</th></tr>';
+      `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${p.bot ? 'BOT' : p.ping}</td><td class="nm">${p.a ? '' : '<i class="skull">☠</i>'}${esc(p.n)}${p.c4 ? ' <b class="c4t">C4</b>' : ''}</td><td class="mo">${p.tm === s.team && econ ? '$' + p.mo : ''}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
+    const head = `<tr><th class="pg">Ping</th><th class="nm">Jogador</th><th class="mo">${econ ? 'Dinheiro' : ''}</th><th>K</th><th>A</th><th>D</th></tr>`;
     const team = (t: Team, label: string, score: number) => {
       const alive = s.players.filter((p) => p.tm === t && p.a).length;
       return `<div class="sb-team ${t}"><div class="sb-score"><b>${score}</b><small>${label}</small><small>${alive} vivos</small></div><table>${head}${rows(t)}</table></div>`;
     };
-    const html = `<div class="sb-head"><b>Sahel</b><span>Defuse · Round ${s.round.round} de ${s.round.maxRounds}</span></div>
-      ${team('CT', 'Contra-Terroristas', s.round.sCT)}${team('T', 'Terroristas', s.round.sT)}`;
+    const mode = MODES[s.round.mode];
+    const mapName = MAP_LIST.find((m) => m.id === s.round.map)?.name ?? 'Mapa';
+    const sub = mode?.respawn ? `${mode.name}` : `${mode?.name ?? 'Competitivo'} · Round ${s.round.round} de ${s.round.maxRounds}`;
+    let body: string;
+    if (mode?.ffa) {
+      // todos contra todos: uma tabela só, ordenada por abates
+      const all = s.players.slice().sort((a, b) => b.k - a.k || a.d - b.d).map((p, i) =>
+        `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${i + 1}º</td><td class="nm">${esc(p.n)}</td><td class="mo">${p.bot ? 'BOT' : p.ping}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
+      body = `<div class="sb-ffa"><table><tr><th class="pg">#</th><th class="nm">Jogador</th><th class="mo">Ping</th><th>K</th><th>A</th><th>D</th></tr>${all}</table></div>`;
+    } else body = `${team('CT', 'Contra-Terroristas', s.round.sCT)}${team('T', 'Terroristas', s.round.sT)}`;
+    const html = `<div class="sb-head"><b>${esc(mapName)}</b><span>${esc(sub)}</span></div>${body}`;
     if (this.cache['sb'] !== html) { this.cache['sb'] = html; this.scoreEl.innerHTML = html; }
   }
 }

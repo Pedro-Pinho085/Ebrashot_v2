@@ -11,6 +11,11 @@ import {
 import type { Team } from '../shared/constants';
 import type { SquadState, SquadTeam } from '../shared/protocol';
 import { SHOP, type WeaponId, WEAPONS } from '../shared/weapons';
+import { MAP_LIST, type MapId } from '../shared/maps';
+import { MODES, MODE_LIST, type ModeId } from '../shared/modes';
+
+const modeName = (id: ModeId) => MODES[id]?.name ?? id;
+const mapName = (id: MapId) => MAP_LIST.find((m) => m.id === id)?.name ?? id;
 import { type GfxPreset, GFX_CORE_KEYS, type Settings, applyGfxPreset, loadSettings, saveSettings } from './settings';
 
 const settings: Settings = loadSettings();
@@ -182,22 +187,21 @@ menu.innerHTML = `
 
 <section class="screen" id="scr-play">
   <div class="play">
+    <div class="pick">
+      <div class="pick-h">Modo de jogo</div>
+      <div class="modes">${MODE_LIST.map((id) => `<button type="button" class="mode-chip" data-mode="${id}"><b>${MODES[id].name}</b><small>${MODES[id].desc}</small></button>`).join('')}</div>
+      <div class="pick-h">Mapa</div>
+      <div class="maps">${MAP_LIST.map((m) => `<button type="button" class="map-tile" data-map="${m.id}"><div class="map-art" style="background:linear-gradient(135deg, ${m.colors[0]} 0%, ${m.colors[0]} 45%, ${m.colors[1]} 100%)"><i></i><i></i><i></i><i></i></div><div class="mt-name"><b>${m.name}</b><small>${m.tag}</small></div><span class="mt-desc">${m.desc}</span><span class="mt-check">✔</span></button>`).join('')}</div>
+    </div>
     <div class="tabs">
       <button class="tab on" data-tab="off">Offline · Bots</button>
       <button class="tab" data-tab="on">Multiplayer · Squad</button>
     </div>
     <div class="tabpane on" data-pane="off">
-      <div class="play-grid">
-        <div class="map-tile sel">
-          <div class="map-art"><i></i><i></i><i></i><i></i></div>
-          <div class="mt-name"><b>Sahel</b><small>Defuse</small></div>
-          <span class="mt-check">✔</span>
-        </div>
-        <div class="opts">
-          ${row('Dificuldade dos bots', `<select data-k="difficulty">${DIFF}</select>`)}
-          ${row('Jogadores por time', range('botsPerTeam', 1, 5, 1))}
-          ${row('Rounds da partida', `<select data-k="maxRounds">${ROUNDS}</select>`)}
-        </div>
+      <div class="opts">
+        ${row('Dificuldade dos bots', `<select data-k="difficulty">${DIFF}</select>`)}
+        <div data-only="flex">${row('Jogadores por time', range('botsPerTeam', 1, 5, 1))}</div>
+        <div data-only="comp">${row('Rounds da partida', `<select data-k="maxRounds">${ROUNDS}</select>`)}</div>
       </div>
     </div>
     <div class="tabpane" data-pane="on">
@@ -291,9 +295,11 @@ menu.innerHTML = `
             <small class="muted" id="sq-cfg-role"></small>
           </div>
           <div class="sq-cfg">
-            ${row('Bots por time', `<select id="sq-bots">${SQ_BOTS}</select>`)}
+            ${row('Modo de jogo', `<select id="sq-mode">${MODE_LIST.map((id) => `<option value="${id}">${MODES[id].name}</option>`).join('')}</select>`)}
+            ${row('Mapa', `<select id="sq-map">${MAP_LIST.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')}</select>`)}
+            <div id="sq-bots-row">${row('Bots por time', `<select id="sq-bots">${SQ_BOTS}</select>`)}</div>
             ${row('Dificuldade dos bots', `<select id="sq-diff">${DIFF}</select>`)}
-            ${row('Rounds da partida', `<select id="sq-rounds">${ROUNDS}</select>`)}
+            <div id="sq-rounds-row">${row('Rounds da partida', `<select id="sq-rounds">${ROUNDS}</select>`)}</div>
             ${row('Sala privada (só por código/link)', '<input id="sq-priv" type="checkbox" class="tgl">')}
           </div>
         </div>
@@ -450,6 +456,27 @@ function syncPlayGoLabel() {
   btn.textContent = code ? 'ENTRAR NO SQUAD' : 'CRIAR SQUAD';
 }
 
+/** Marca o modo e o mapa escolhidos e mostra só as opções que valem para o modo. */
+function syncPick() {
+  menu.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.classList.toggle('sel', b.dataset.mode === settings.mode));
+  menu.querySelectorAll<HTMLElement>('[data-map]').forEach((b) => b.classList.toggle('sel', b.dataset.map === settings.mapId));
+  const m = MODES[settings.mode];
+  menu.querySelectorAll<HTMLElement>('[data-only="comp"]').forEach((e) => { e.style.display = settings.mode === 'competitive' ? '' : 'none'; });
+  menu.querySelectorAll<HTMLElement>('[data-only="flex"]').forEach((e) => { e.style.display = m.tSize ? 'none' : ''; });
+}
+menu.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const md = t.closest('[data-mode]') as HTMLElement | null;
+  const mp = t.closest('[data-map]') as HTMLElement | null;
+  if (!md && !mp) return;
+  if (md) settings.mode = md.dataset.mode as typeof settings.mode;
+  if (mp) settings.mapId = mp.dataset.map as typeof settings.mapId;
+  audio.ui('click');
+  saveSettings(settings);
+  syncPick();
+});
+syncPick();
+
 function setTab(tab: 'off' | 'on') {
   playTab = tab;
   menu.querySelectorAll<HTMLElement>('[data-tab]').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
@@ -535,7 +562,10 @@ async function enterFullscreen() {
 
 function startOffline() {
   void enterFullscreen();
-  const conn = new LocalConnection(settings.name || 'Jogador', { bots: settings.botsPerTeam, difficulty: settings.difficulty, maxRounds: settings.maxRounds });
+  const conn = new LocalConnection(settings.name || 'Jogador', {
+    bots: settings.botsPerTeam, difficulty: settings.difficulty, mode: settings.mode, map: settings.mapId,
+    maxRounds: settings.mode === 'competitive' ? settings.maxRounds : undefined,
+  });
   launch(conn);
 }
 
@@ -615,7 +645,7 @@ async function refreshRooms() {
       ? rooms.map((r) => `
           <button type="button" class="room" data-code="${esc(r.code)}">
             <div><b>${esc(r.name)}</b> <small class="room-code">${esc(r.code)}</small></div>
-            <span><i class="room-st ${r.status}">${r.status === 'lobby' ? 'Lobby' : 'Em jogo'}</i> · ${r.humans} humanos · ${r.players}/${r.max}</span>
+            <span><i class="room-st ${r.status}">${r.status === 'lobby' ? 'Lobby' : 'Em jogo'}</i> · ${esc(modeName(r.mode))} · ${esc(mapName(r.map))} · ${r.humans} humanos · ${r.players}/${r.max}</span>
           </button>`).join('')
       : '<p class="muted">Nenhuma sala pública ativa. Crie um squad ou entre com um código!</p>';
     box.querySelectorAll<HTMLButtonElement>('.room').forEach((b) => {
@@ -728,11 +758,18 @@ function renderSquad(s: SquadState) {
   const diffSel = document.getElementById('sq-diff') as HTMLSelectElement;
   const roundsSel = document.getElementById('sq-rounds') as HTMLSelectElement;
   const privChk = document.getElementById('sq-priv') as HTMLInputElement;
+  const modeSel = document.getElementById('sq-mode') as HTMLSelectElement;
+  const mapSel = document.getElementById('sq-map') as HTMLSelectElement;
+  modeSel.value = s.cfg.mode;
+  mapSel.value = s.cfg.map;
+  // Wingman/Retomada têm times fixos e só o Competitivo deixa escolher os rounds
+  document.getElementById('sq-bots-row')!.style.display = MODES[s.cfg.mode].tSize ? 'none' : '';
+  document.getElementById('sq-rounds-row')!.style.display = s.cfg.mode === 'competitive' ? '' : 'none';
   botsSel.value = String(s.cfg.botsPerTeam);
   diffSel.value = String(s.cfg.difficulty);
   roundsSel.value = String(s.cfg.maxRounds);
   privChk.checked = s.cfg.isPrivate;
-  botsSel.disabled = diffSel.disabled = roundsSel.disabled = privChk.disabled = !isHost;
+  botsSel.disabled = diffSel.disabled = roundsSel.disabled = privChk.disabled = modeSel.disabled = mapSel.disabled = !isHost;
   document.getElementById('sq-cfg-role')!.textContent = isHost ? 'Você é o líder' : 'Somente o líder altera';
 
   // botão principal de ação
@@ -760,6 +797,8 @@ async function createSquad() {
       difficulty: settings.difficulty,
       maxRounds: settings.maxRounds,
       isPrivate: true,
+      mode: settings.mode,
+      map: settings.mapId,
     });
     attachSquadSession(session);
   } catch (err) {
@@ -832,12 +871,16 @@ const sendSquadCfg = () => {
     difficulty: Number((document.getElementById('sq-diff') as HTMLSelectElement).value),
     maxRounds: Number((document.getElementById('sq-rounds') as HTMLSelectElement).value),
     isPrivate: (document.getElementById('sq-priv') as HTMLInputElement).checked,
+    mode: (document.getElementById('sq-mode') as HTMLSelectElement).value as ModeId,
+    map: (document.getElementById('sq-map') as HTMLSelectElement).value as MapId,
   });
 };
 document.getElementById('sq-bots')!.onchange = sendSquadCfg;
 document.getElementById('sq-diff')!.onchange = sendSquadCfg;
 document.getElementById('sq-rounds')!.onchange = sendSquadCfg;
 document.getElementById('sq-priv')!.onchange = sendSquadCfg;
+document.getElementById('sq-mode')!.onchange = sendSquadCfg;
+document.getElementById('sq-map')!.onchange = sendSquadCfg;
 
 document.getElementById('sq-action')!.onclick = () => {
   if (!squad) return;
