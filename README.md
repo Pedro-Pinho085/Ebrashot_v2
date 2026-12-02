@@ -34,8 +34,10 @@ Outros scripts:
 - `npm run sim -- 8 2 wingman vila` simula sem render uma partida só com bots (rounds, dificuldade, modo, mapa) e imprime placar, plantios, desarmes e kills.
 - `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar.
 - `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
-- `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder e squad com modo e mapa escolhidos.
+- `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder, squad com modo e mapa escolhidos, bloqueio de speedhack, ping medido pelo servidor, compressão e reconexão na mesma vaga.
 - `npm run typecheck` roda só a verificação de tipos.
+
+O GitHub Actions (`.github/workflows/ci.yml`) roda typecheck, build, `check:maps`, `sim -- all` e `test:mp` a cada push e pull request.
 
 ## Mapas e modos
 
@@ -95,11 +97,15 @@ server/       WebSocket (ws): squads com código, salas públicas, loop de 64 ti
 ```
 
 - **Uma única fonte de verdade.** O modo offline roda a mesma classe `Match` do servidor dentro do navegador. Bots e humanos geram o mesmo `Cmd` (mover, olhar, atirar, recarregar, trocar de arma, usar).
-- **Netcode.** O cliente faz predição local e, a cada snapshot, reconcilia com o estado do servidor e reaplica os comandos que ainda não foram confirmados. Os outros jogadores são interpolados com um atraso de cerca de 110 ms. O servidor compensa o lag do hitscan voltando as hitboxes até o tick que o atirador estava vendo. O spread usa um RNG com seed, então cliente e servidor calculam o mesmo desvio.
+- **Netcode.** O cliente faz predição local e, a cada snapshot, reconcilia com o estado do servidor e reaplica os comandos que ainda não foram confirmados. Os outros jogadores são interpolados com um atraso de cerca de 110 ms. O servidor compensa o lag do hitscan voltando as hitboxes até o tick que o atirador estava vendo, limitado ao ping que o próprio servidor mede (no máximo ~600 ms). O spread usa um RNG com seed, então cliente e servidor calculam o mesmo desvio.
+- **Comandos por tick.** Cada jogador executa no máximo 1 comando por tick em média (com folga para rajadas de rede). Mandar comandos a mais não acelera movimento, tiro nem recarga.
+- **Reconexão.** Se a conexão cair no meio da partida, um bot assume o personagem e a vaga fica reservada por 60 s, com dinheiro e placar guardados. O cliente tenta voltar sozinho, e recarregar a aba também devolve o jogador à mesma vaga.
+- **Banda.** As mensagens do WebSocket são comprimidas (`permessage-deflate`). Numa partida de 10 jogadores, os snapshots caem de ~80 KB/s para ~4 KB/s por jogador (de 4,7 MB para 0,2 MB por minuto).
 - **Performance.** Cada arma e cada parte de personagem é uma geometria mesclada com cores por vértice, e o mapa inteiro é um único draw call. Decals e partículas usam `InstancedMesh`, e traçantes, fumaça e fogo vêm de pools. O DPR se ajusta sozinho conforme o tempo de frame. Não há sombras em tempo real: a iluminação é hemisférica + direcional, com AO falso nos vértices. No build, o Three.js fica num arquivo separado (reaproveitado do cache entre versões) e o código da partida é baixado em segundo plano enquanto o menu está aberto.
 
 ## Limitações conhecidas
 
 - O alvo de 60 FPS **não foi medido em celular real**. Os testes automatizados rodaram com renderização por software. O jogo baixa o DPR sozinho quando o frame passa de ~19 ms.
-- O protocolo de rede usa JSON. Funciona bem para salas de 10 jogadores, mas um protocolo binário reduziria a banda se for necessário escalar.
-- O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor.
+- O protocolo de rede usa JSON comprimido. A compressão custa cerca de 2% de um núcleo do servidor por sala cheia.
+- O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor. Não há detecção de aimbot ou wallhack. A lag compensation depende do ping medido, e um cliente modificado que atrase de propósito as respostas de ping ainda pode ganhar até ~600 ms de volta no tempo.
+- Enquanto o jogador está desconectado, o bot que assume o personagem também compra com o dinheiro dele.
