@@ -1,12 +1,12 @@
 import './style.css';
 import { GameAudio } from './audio';
 import { createCrosshairEditor } from './crosshairEditor';
-import { Game } from './game';
+import type { Game } from './game';
 import { openHudEditor } from './hud/hudEditor';
 import { isTouch, requestGyroPermission } from './input/input';
 import { MenuScene } from './menuScene';
 import {
-  LocalConnection, SquadSession, WsConnection, defaultServerUrl, listRooms, normalizeSquadCode, squadInviteUrl,
+  type Connection, SquadSession, defaultServerUrl, listRooms, normalizeSquadCode, squadInviteUrl,
 } from './net';
 import type { Team } from '../shared/constants';
 import type { SquadState, SquadTeam } from '../shared/protocol';
@@ -486,7 +486,7 @@ function setTab(tab: 'off' | 'on') {
 document.getElementById('play-go')!.onclick = () => {
   audio.init(isTouch() || settings.forceMobile);
   audio.ui('click');
-  if (playTab === 'off') { startOffline(); return; }
+  if (playTab === 'off') { void startOffline(); return; }
   const code = normalizeSquadCode((document.getElementById('mp-code') as HTMLInputElement).value);
   if (code) void joinSquadByCode(code); else void createSquad();
 };
@@ -558,20 +558,49 @@ async function enterFullscreen() {
   } catch { /* opcional */ }
 }
 
-function startOffline() {
+// O código da partida (render, HUD, simulação offline, bots) fica em chunks separados,
+// carregados em segundo plano depois que o menu aparece. Assim o menu fica pronto antes.
+let gameChunks: Promise<[typeof import('./game'), typeof import('./localConnection')]> | null = null;
+function loadGameChunks() {
+  if (!gameChunks) {
+    gameChunks = Promise.all([import('./game'), import('./localConnection')]);
+    gameChunks.catch(() => { gameChunks = null; }); // permite tentar de novo se a rede falhar
+  }
+  return gameChunks;
+}
+const prefetch = () => { void loadGameChunks().catch(() => {}); };
+if ('requestIdleCallback' in window) requestIdleCallback(prefetch, { timeout: 3000 });
+else setTimeout(prefetch, 1500);
+
+let launching = false;
+
+async function startOffline() {
+  if (launching || game) return;
   void enterFullscreen();
-  const conn = new LocalConnection(settings.name || 'Jogador', {
-    bots: settings.botsPerTeam, difficulty: settings.difficulty, mode: settings.mode, map: settings.mapId,
-    maxRounds: settings.mode === 'competitive' ? settings.maxRounds : undefined,
-  });
-  launch(conn);
+  launching = true;
+  try {
+    const [, { LocalConnection }] = await loadGameChunks();
+    const conn = new LocalConnection(settings.name || 'Jogador', {
+      bots: settings.botsPerTeam, difficulty: settings.difficulty, mode: settings.mode, map: settings.mapId,
+      maxRounds: settings.mode === 'competitive' ? settings.maxRounds : undefined,
+    });
+    await launch(conn);
+  } finally { launching = false; }
 }
 
-function launch(conn: LocalConnection | WsConnection) {
+async function launch(conn: Connection) {
+  let GameCls: typeof Game;
+  try {
+    GameCls = (await loadGameChunks())[0].Game;
+  } catch {
+    conn.close();
+    alert('Não foi possível carregar o jogo. Verifique a conexão e tente de novo.');
+    return;
+  }
   (window as any).__ebrashot = () => game;
   menu.classList.remove('on');
   menuScene?.stop();
-  game = new Game(app, {
+  game = new GameCls(app, {
     settings, conn, audio,
     onExit: (reason) => {
       game = null; settingsDone = null; menu.classList.remove('ingame');
@@ -685,7 +714,7 @@ function attachSquadSession(session: SquadSession) {
     updateTopSquadPill();
     clearSquadQueryParam();
     void enterFullscreen();
-    launch(conn);
+    void launch(conn);
   };
   session.onClose = (reason) => {
     squad = null;
@@ -818,7 +847,7 @@ async function joinSquadByCode(rawCode: string) {
     } else {
       clearSquadQueryParam();
       void enterFullscreen();
-      launch(res.conn);
+      void launch(res.conn);
     }
   } catch (err) {
     setMpStatus((err as Error).message, true);
@@ -908,7 +937,7 @@ const params = new URLSearchParams(location.search);
 const inviteCode = normalizeSquadCode(params.get('squad') ?? '');
 show('scr-main');
 if (params.get('play') === 'offline') {
-  startOffline();
+  void startOffline();
 } else if (inviteCode) {
   setTab('on');
   show('scr-play');

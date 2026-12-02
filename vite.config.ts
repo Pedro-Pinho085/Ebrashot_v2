@@ -6,7 +6,17 @@ import { attachGameServer } from './server/rooms';
 export default defineConfig({
   server: { port: 5173, host: true },
   preview: { port: 4173 },
-  build: { target: 'es2020', chunkSizeWarningLimit: 1200 },
+  build: {
+    target: 'es2020',
+    // o Three.js sozinho passa de 500 kB; o aviso fica para os chunks do próprio jogo
+    chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        // Three.js num arquivo próprio: muda pouco entre versões, então o navegador reaproveita o cache
+        manualChunks: (id) => (id.includes('/node_modules/three/') ? 'three' : undefined),
+      },
+    },
+  },
   plugins: [
     {
       name: 'ebrashot-game-server',

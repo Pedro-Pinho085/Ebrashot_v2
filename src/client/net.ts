@@ -1,5 +1,4 @@
 import type { Team } from '../shared/constants';
-import { Match } from '../shared/match';
 import type { MapId } from '../shared/maps';
 import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
@@ -21,35 +20,6 @@ export interface Connection {
   /** Chamado a cada tick de simulação do cliente (64 Hz). */
   tick(): void;
   close(): void;
-}
-
-/** Modo offline: roda a partida autoritativa localmente, mesmo código do servidor. */
-export class LocalConnection implements Connection {
-  offline = true;
-  rtt = 0;
-  match: Match;
-  meId: number;
-  onSnapshot: (s: Snapshot) => void = () => {};
-  onClose: (reason: string) => void = () => {};
-
-  mode: ModeId;
-  map: MapId;
-
-  constructor(name: string, opts: { bots: number; difficulty: number; maxRounds?: number; team?: Team; mode: ModeId; map: MapId }) {
-    this.mode = opts.mode; this.map = opts.map;
-    this.match = new Match({ botsPerTeam: opts.bots, difficulty: opts.difficulty, maxRounds: opts.maxRounds, mode: opts.mode, map: opts.map });
-    const me = this.match.addPlayer(name, false, opts.team);
-    this.meId = me.id;
-    this.match.start();
-  }
-  sendCmd(c: Cmd) { this.match.queueCmd(this.meId, c); }
-  buy(item: BuyItemId) { this.match.buy(this.meId, item); }
-  setTeam(t: Team) { this.match.setTeam(this.meId, t); }
-  tick() {
-    this.match.tick();
-    this.onSnapshot(this.match.snapshotFor(this.meId));
-  }
-  close() {}
 }
 
 export type RoomInfo = PublicRoomInfo;
