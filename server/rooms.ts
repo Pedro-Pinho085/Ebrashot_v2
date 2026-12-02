@@ -1,0 +1,482 @@
+import { randomInt } from 'node:crypto';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocket, WebSocketServer } from 'ws';
+import { DT, SNAPSHOT_EVERY, type Team } from '../src/shared/constants';
+import { Match } from '../src/shared/match';
+import type { ClientMsg, PublicRoomInfo, RoomStatus, ServerMsg, SquadConfig, SquadState, SquadTeam } from '../src/shared/protocol';
+import { SHOP } from '../src/shared/weapons';
+
+const MAX_PER_ROOM = 10;
+const MAX_ROOMS = 50;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_LEN = 6;
+const VALID_ROUNDS = new Set([8, 16, 24]);
+
+interface Client {
+  ws: WebSocket;
+  memberId: number;
+  playerId: number;
+  name: string;
+  team: SquadTeam;
+  ready: boolean;
+  room: Room;
+  msgs: number;
+}
+
+function sanitizeName(raw: unknown, fallback = 'Jogador'): string {
+  return String(raw ?? fallback).replace(/[<>]/g, '').trim().slice(0, 16) || fallback;
+}
+
+function sanitizeRoomName(raw: unknown, fallback = 'Squad'): string {
+  return String(raw ?? fallback).replace(/[^\w\- áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ]/g, '').trim().slice(0, 24) || fallback;
+}
+
+export function normalizeCode(raw: unknown): string {
+  return String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+}
+
+function sanitizeConfig(input: Partial<SquadConfig> | undefined, base?: SquadConfig): SquadConfig {
+  const prev: SquadConfig = base ?? { botsPerTeam: 5, difficulty: 1, maxRounds: 24, isPrivate: true };
+  const botsRaw = input?.botsPerTeam !== undefined ? Number(input.botsPerTeam) : prev.botsPerTeam;
+  const diffRaw = input?.difficulty !== undefined ? Number(input.difficulty) : prev.difficulty;
+  const roundsRaw = input?.maxRounds !== undefined ? Number(input.maxRounds) : prev.maxRounds;
+  const isPrivate = input?.isPrivate !== undefined ? Boolean(input.isPrivate) : prev.isPrivate;
+  return {
+    botsPerTeam: Number.isFinite(botsRaw) ? Math.max(0, Math.min(5, Math.round(botsRaw))) : prev.botsPerTeam,
+    difficulty: Number.isFinite(diffRaw) ? Math.max(0, Math.min(3, Math.round(diffRaw))) : prev.difficulty,
+    maxRounds: VALID_ROUNDS.has(roundsRaw) ? roundsRaw : prev.maxRounds,
+    isPrivate,
+  };
+}
+
+class Room {
+  match: Match | null = null;
+  status: RoomStatus = 'lobby';
+  clients: Client[] = [];
+  hostId = 0;
+  cfg: SquadConfig;
+  emptySince = 0;
+  private nextMemberId = 1;
+  private acc = 0;
+  private last = performance.now();
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(public code: string, public name: string, cfg: SquadConfig, startImmediately = false) {
+    this.cfg = cfg;
+    if (startImmediately) this.bootMatch();
+  }
+
+  private bootMatch() {
+    this.match = new Match({
+      botsPerTeam: this.cfg.botsPerTeam,
+      difficulty: this.cfg.difficulty,
+      maxRounds: this.cfg.maxRounds,
+    });
+    this.match.start();
+    this.status = 'playing';
+    this.last = performance.now();
+    this.acc = 0;
+    this.timer = setInterval(() => this.loop(), 4);
+  }
+
+  private loop() {
+    if (!this.match) return;
+    const now = performance.now();
+    this.acc += (now - this.last) / 1000;
+    this.last = now;
+    if (this.acc > 0.25) this.acc = 0.25; // evita espiral após travamento
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      this.match.tick();
+      if (this.match.tickN % SNAPSHOT_EVERY === 0) this.broadcastSnapshots();
+    }
+  }
+
+  private broadcastSnapshots() {
+    if (!this.match) return;
+    for (const c of this.clients) {
+      if (!c.playerId || c.ws.readyState !== WebSocket.OPEN) continue;
+      if (c.ws.bufferedAmount > 512 * 1024) continue; // cliente lento: pula um snapshot
+      const msg: ServerMsg = { t: 'snap', s: this.match.snapshotFor(c.playerId) };
+      c.ws.send(JSON.stringify(msg));
+    }
+  }
+
+  humans() { return this.clients.length; }
+
+  totalPlayers() {
+    if (this.match) return this.match.players.size;
+    return this.clients.length;
+  }
+
+  toPublicInfo(): PublicRoomInfo {
+    return {
+      code: this.code,
+      name: this.name,
+      status: this.status,
+      players: this.totalPlayers(),
+      humans: this.humans(),
+      max: MAX_PER_ROOM,
+    };
+  }
+
+  squadStateFor(c: Client): SquadState {
+    return {
+      code: this.code,
+      name: this.name,
+      status: this.status,
+      hostId: this.hostId,
+      you: c.memberId,
+      max: MAX_PER_ROOM,
+      cfg: { ...this.cfg },
+      members: this.clients.map((m) => ({
+        id: m.memberId,
+        name: m.name,
+        team: m.team,
+        ready: m.ready,
+        host: m.memberId === this.hostId,
+      })),
+    };
+  }
+
+  broadcastSquad() {
+    for (const c of this.clients) send(c.ws, { t: 'squad', s: this.squadStateFor(c) });
+  }
+
+  broadcastChat(from: string, text: string, team?: SquadTeam) {
+    for (const c of this.clients) send(c.ws, { t: 'chat', from, team, text });
+  }
+
+  joinLobby(ws: WebSocket, name: string): Client {
+    const memberId = this.nextMemberId++;
+    const c: Client = { ws, memberId, playerId: 0, name, team: 'auto', ready: false, room: this, msgs: 0 };
+    if (this.hostId === 0) {
+      this.hostId = memberId;
+      c.ready = true;
+    }
+    this.clients.push(c);
+    this.emptySince = 0;
+    this.broadcastSquad();
+    return c;
+  }
+
+  joinPlaying(ws: WebSocket, name: string, preferredTeam?: SquadTeam): Client {
+    if (!this.match) this.bootMatch();
+    const m = this.match!;
+    const memberId = this.nextMemberId++;
+    const nT = m.teamPlayers('T').filter((p) => !p.isBot).length;
+    const nCT = m.teamPlayers('CT').filter((p) => !p.isBot).length;
+    let team: Team;
+    if (preferredTeam === 'T' || preferredTeam === 'CT') {
+      team = preferredTeam;
+    } else {
+      team = nT <= nCT ? 'T' : 'CT';
+    }
+    const p = m.addPlayer(name, false, team);
+    m.balanceBots();
+    const c: Client = { ws, memberId, playerId: p.id, name, team, ready: true, room: this, msgs: 0 };
+    if (this.hostId === 0) this.hostId = memberId;
+    this.clients.push(c);
+    this.emptySince = 0;
+    return c;
+  }
+
+  startMatchFromLobby(): string | null {
+    if (this.status !== 'lobby') return 'Partida já iniciada';
+    if (this.clients.length === 0) return 'Sala vazia';
+
+    const m = new Match({
+      botsPerTeam: this.cfg.botsPerTeam,
+      difficulty: this.cfg.difficulty,
+      maxRounds: this.cfg.maxRounds,
+    });
+
+    // Primeiro aloca quem escolheu TR ou CT explicitamente, depois balanceia quem deixou em "auto"
+    const fixed = this.clients.filter((c) => c.team === 'T' || c.team === 'CT');
+    const autos = this.clients.filter((c) => c.team === 'auto');
+    let countT = 0;
+    let countCT = 0;
+
+    for (const c of fixed) {
+      let tm: Team = c.team as Team;
+      if (tm === 'T' && countT >= 5 && countCT < 5) tm = 'CT';
+      else if (tm === 'CT' && countCT >= 5 && countT < 5) tm = 'T';
+      const p = m.addPlayer(c.name, false, tm);
+      c.playerId = p.id;
+      c.team = tm;
+      if (tm === 'T') countT++; else countCT++;
+    }
+    for (const c of autos) {
+      const tm: Team = countT <= countCT ? 'T' : 'CT';
+      const p = m.addPlayer(c.name, false, tm);
+      c.playerId = p.id;
+      c.team = tm;
+      if (tm === 'T') countT++; else countCT++;
+    }
+
+    this.match = m;
+    this.match.start();
+    this.status = 'playing';
+    this.last = performance.now();
+    this.acc = 0;
+    this.timer = setInterval(() => this.loop(), 4);
+
+    for (const c of this.clients) {
+      send(c.ws, { t: 'started', id: c.playerId, code: this.code, room: this.name });
+      send(c.ws, { t: 'snap', s: this.match.snapshotFor(c.playerId) });
+    }
+    return null;
+  }
+
+  kick(targetMemberId: number): boolean {
+    if (this.status !== 'lobby') return false;
+    const idx = this.clients.findIndex((c) => c.memberId === targetMemberId);
+    if (idx === -1 || targetMemberId === this.hostId) return false;
+    const target = this.clients[idx];
+    send(target.ws, { t: 'kicked', reason: 'Você foi removido do squad pelo líder.' });
+    target.ws.close();
+    return true;
+  }
+
+  leave(c: Client) {
+    const idx = this.clients.indexOf(c);
+    if (idx === -1) return;
+    this.clients.splice(idx, 1);
+    if (this.match && c.playerId) {
+      this.match.removePlayer(c.playerId);
+      this.match.balanceBots();
+    }
+    if (this.hostId === c.memberId) {
+      this.hostId = this.clients[0]?.memberId ?? 0;
+      if (this.clients[0] && this.status === 'lobby') this.clients[0].ready = true;
+    }
+    if (this.clients.length === 0) {
+      this.emptySince = Date.now();
+    } else if (this.status === 'lobby') {
+      this.broadcastSquad();
+    }
+  }
+
+  close() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
+
+const roomsByCode = new Map<string, Room>();
+const roomsByName = new Map<string, Room>();
+
+function generateCode(): string {
+  for (let tries = 0; tries < 50; tries++) {
+    let code = '';
+    for (let i = 0; i < CODE_LEN; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+    if (!roomsByCode.has(code)) return code;
+  }
+  return `S${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+function registerRoom(room: Room, byNameKey?: string) {
+  roomsByCode.set(room.code, room);
+  if (byNameKey) roomsByName.set(byNameKey, room);
+}
+
+function deleteRoom(room: Room) {
+  room.close();
+  roomsByCode.delete(room.code);
+  for (const [k, r] of roomsByName) if (r === room) roomsByName.delete(k);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const r of [...roomsByCode.values()]) {
+    if (r.clients.length === 0 && r.emptySince && now - r.emptySince > 30_000) {
+      deleteRoom(r);
+    }
+  }
+}, 5000).unref?.();
+
+function send(ws: WebSocket, m: ServerMsg) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+}
+
+const validItems = new Set<string>(SHOP.map((s) => s.id));
+
+/** Acopla o servidor de jogo (WebSocket em /ws) a um servidor HTTP existente. */
+export function attachGameServer(http: Server) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const url = req.url ?? '';
+    if (!url.startsWith('/ws')) return;
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  });
+
+  wss.on('connection', (ws: WebSocket) => {
+    let client: Client | null = null;
+    const rate = setInterval(() => { if (client) client.msgs = 0; }, 1000);
+
+    ws.on('message', (raw) => {
+      let msg: ClientMsg;
+      try { msg = JSON.parse(String(raw)); } catch { return; }
+      if (client && ++client.msgs > 200) return; // limite de mensagens/s
+
+      switch (msg.t) {
+        case 'list': {
+          const pub = [...roomsByCode.values()]
+            .filter((r) => !r.cfg.isPrivate && r.humans() > 0)
+            .map((r) => r.toPublicInfo());
+          send(ws, { t: 'rooms', rooms: pub });
+          break;
+        }
+
+        case 'create_squad': {
+          if (client) return;
+          if (roomsByCode.size >= MAX_ROOMS) { send(ws, { t: 'error', msg: 'Servidor cheio' }); return; }
+          const pname = sanitizeName(msg.name);
+          const cfg = sanitizeConfig(msg.cfg, { botsPerTeam: 5, difficulty: 1, maxRounds: 24, isPrivate: true });
+          const title = sanitizeRoomName(msg.title, `Squad de ${pname}`);
+          const code = generateCode();
+          const room = new Room(code, title, cfg, false);
+          registerRoom(room);
+          client = room.joinLobby(ws, pname);
+          break;
+        }
+
+        case 'join_squad': {
+          if (client) return;
+          const code = normalizeCode(msg.code);
+          if (!code) { send(ws, { t: 'error', msg: 'Informe um código de squad válido.' }); return; }
+          const room = roomsByCode.get(code);
+          if (!room) { send(ws, { t: 'error', msg: `Squad "${code}" não encontrado.` }); return; }
+          if (room.humans() >= MAX_PER_ROOM) { send(ws, { t: 'error', msg: 'Squad cheio (máximo 10 jogadores).' }); return; }
+          const pname = sanitizeName(msg.name);
+          if (room.status === 'lobby') {
+            client = room.joinLobby(ws, pname);
+          } else {
+            client = room.joinPlaying(ws, pname);
+            send(ws, { t: 'started', id: client.playerId, code: room.code, room: room.name });
+            if (room.match) send(ws, { t: 'snap', s: room.match.snapshotFor(client.playerId) });
+          }
+          break;
+        }
+
+        case 'squad_team': {
+          if (!client || client.room.status !== 'lobby') return;
+          if (msg.team !== 'T' && msg.team !== 'CT' && msg.team !== 'auto') return;
+          client.team = msg.team;
+          client.room.broadcastSquad();
+          break;
+        }
+
+        case 'squad_ready': {
+          if (!client || client.room.status !== 'lobby') return;
+          client.ready = Boolean(msg.ready);
+          client.room.broadcastSquad();
+          break;
+        }
+
+        case 'squad_cfg': {
+          if (!client || client.room.status !== 'lobby') return;
+          if (client.memberId !== client.room.hostId) {
+            send(ws, { t: 'error', msg: 'Apenas o líder pode alterar as configurações.' });
+            return;
+          }
+          client.room.cfg = sanitizeConfig(msg.cfg, client.room.cfg);
+          client.room.broadcastSquad();
+          break;
+        }
+
+        case 'squad_start': {
+          if (!client || client.room.status !== 'lobby') return;
+          if (client.memberId !== client.room.hostId) {
+            send(ws, { t: 'error', msg: 'Apenas o líder pode iniciar a partida.' });
+            return;
+          }
+          const err = client.room.startMatchFromLobby();
+          if (err) send(ws, { t: 'error', msg: err });
+          break;
+        }
+
+        case 'squad_kick': {
+          if (!client || client.room.status !== 'lobby') return;
+          if (client.memberId !== client.room.hostId) return;
+          client.room.kick(Number(msg.id));
+          break;
+        }
+
+        case 'join': {
+          // Fluxo direto (compatível com entrada rápida em sala pública ou testes legados)
+          if (client) return;
+          const rawName = String(msg.room ?? 'publica');
+          const codeAttempt = normalizeCode(rawName);
+          let room = roomsByCode.get(codeAttempt) ?? roomsByName.get(rawName);
+          const cleanName = sanitizeRoomName(rawName, 'publica');
+          if (!room) room = roomsByName.get(cleanName);
+          if (!room) {
+            if (roomsByCode.size >= MAX_ROOMS) { send(ws, { t: 'error', msg: 'Servidor cheio' }); return; }
+            const cfg = sanitizeConfig({
+              botsPerTeam: Math.max(1, Math.min(5, Number(msg.bots ?? 5))),
+              difficulty: Number(msg.diff ?? 1),
+              maxRounds: 24,
+              isPrivate: false,
+            });
+            room = new Room(generateCode(), cleanName, cfg, true);
+            registerRoom(room, cleanName);
+          }
+          if (room.humans() >= MAX_PER_ROOM) { send(ws, { t: 'error', msg: 'Sala cheia' }); return; }
+          const pname = sanitizeName(msg.name);
+          client = room.joinPlaying(ws, pname, msg.team);
+          send(ws, { t: 'welcome', id: client.playerId, room: room.name, code: room.code });
+          break;
+        }
+
+        case 'cmd':
+          if (!client || !client.room.match || !client.playerId || !Array.isArray(msg.c)) return;
+          for (const c of msg.c.slice(0, 12)) client.room.match.queueCmd(client.playerId, c);
+          break;
+
+        case 'buy':
+          if (client && client.room.match && client.playerId && validItems.has(msg.item)) {
+            client.room.match.buy(client.playerId, msg.item);
+          }
+          break;
+
+        case 'team':
+          if (client && client.room.match && client.playerId && (msg.team === 'T' || msg.team === 'CT')) {
+            client.room.match.setTeam(client.playerId, msg.team);
+            client.team = msg.team;
+          }
+          break;
+
+        case 'chat': {
+          if (!client) return;
+          const text = String(msg.text ?? '').replace(/[<>]/g, '').trim().slice(0, 140);
+          if (!text) return;
+          if (client.room.status === 'lobby') {
+            client.room.broadcastChat(client.name, text, client.team);
+          } else if (client.room.match) {
+            client.room.match.broadcast({ e: 'msg', text: `${client.name}: ${text}` });
+          }
+          break;
+        }
+
+        case 'ping': {
+          send(ws, { t: 'pong', ts: msg.ts });
+          const p = client?.room.match && client.playerId ? client.room.match.players.get(client.playerId) : undefined;
+          if (p && typeof msg.rtt === 'number') p.ping = Math.max(0, Math.min(999, Math.round(msg.rtt)));
+          break;
+        }
+
+        default: break;
+      }
+    });
+
+    ws.on('close', () => {
+      clearInterval(rate);
+      if (client) client.room.leave(client);
+      client = null;
+    });
+    ws.on('error', () => ws.close());
+  });
+  return wss;
+}

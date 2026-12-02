@@ -1,0 +1,883 @@
+import './style.css';
+import { GameAudio } from './audio';
+import { createCrosshairEditor } from './crosshairEditor';
+import { Game } from './game';
+import { openHudEditor } from './hud/hudEditor';
+import { isTouch, requestGyroPermission } from './input/input';
+import { MenuScene } from './menuScene';
+import {
+  LocalConnection, SquadSession, WsConnection, defaultServerUrl, listRooms, normalizeSquadCode, squadInviteUrl,
+} from './net';
+import type { Team } from '../shared/constants';
+import type { SquadState, SquadTeam } from '../shared/protocol';
+import { SHOP, type WeaponId, WEAPONS } from '../shared/weapons';
+import { type GfxPreset, GFX_CORE_KEYS, type Settings, applyGfxPreset, loadSettings, saveSettings } from './settings';
+
+const settings: Settings = loadSettings();
+const audio = new GameAudio();
+const syncAudio = () => audio.setMix({ master: settings.volume, sfx: settings.volSfx, ui: settings.volUi, music: settings.volMusic, ambience: settings.volAmb, hrtf: settings.hrtf });
+syncAudio();
+let game: Game | null = null;
+let squad: SquadSession | null = null;
+
+const app = document.getElementById('app')!;
+const menu = document.getElementById('menu')!;
+
+const TITLES: Record<string, string> = {
+  'scr-main': 'Início', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
+};
+let current = 'scr-main';
+let xhBack = 'scr-main';
+
+function show(id: string) {
+  if (id === 'scr-crosshair' && current !== 'scr-crosshair') xhBack = current === 'scr-settings' ? 'scr-settings' : 'scr-main';
+  current = id;
+  if (id === 'scr-crosshair') xhEditor.show(); else xhEditor.hide();
+  menu.querySelectorAll<HTMLElement>('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
+  const navActive = id === 'scr-squad' ? 'scr-play' : id;
+  menu.querySelectorAll<HTMLElement>('.topnav [data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === navActive));
+  menu.dataset.screen = id;
+  const t = menu.querySelector('.tb-title');
+  if (t) t.textContent = TITLES[id] ?? '';
+  const nm = menu.querySelector('.tb-name');
+  if (nm) nm.textContent = settings.name || 'Jogador';
+  fillSettings();
+  menu.classList.add('on');
+  syncScene();
+}
+
+// ----------------------------------------------------------- personagem 3D do menu
+/** Todas as armas de fogo que o time pode comprar (rifles primeiro), mais a faca. */
+const agentList = (t: Team): WeaponId[] => {
+  const order = ['rifle', 'sniper', 'smg', 'shotgun', 'lmg', 'pistol'];
+  const guns = SHOP.filter((s) => s.id in WEAPONS && (!s.team || s.team === t)).map((s) => s.id as WeaponId)
+    .filter((id) => order.includes(WEAPONS[id].cls))
+    .sort((a, b) => order.indexOf(WEAPONS[a].cls) - order.indexOf(WEAPONS[b].cls));
+  const lead: WeaponId = t === 'T' ? 'ak47' : 'm4a1';
+  return [lead, ...guns.filter((g) => g !== lead), 'knife'];
+};
+const AGENT_WEAPONS: Record<Team, WeaponId[]> = { T: agentList('T'), CT: agentList('CT') };
+const SWAP: Partial<Record<WeaponId, WeaponId>> = { ak47: 'm4a1', m4a1: 'ak47', glock: 'usp', usp: 'glock' };
+let menuScene: MenuScene | null = null;
+let sceneFailed = false;
+
+/** Liga a cena 3D só quando o menu principal está à mostra (nunca durante a partida). */
+function syncScene() {
+  const want = menu.classList.contains('on') && !menu.classList.contains('ingame') && !game;
+  if (want && !menuScene && !sceneFailed) {
+    try { menuScene = new MenuScene(document.getElementById('menu-3d') as HTMLCanvasElement, settings); }
+    catch { sceneFailed = true; menu.classList.add('no3d'); }
+  }
+  if (!menuScene) return;
+  if (want) { applyAgent(); menuScene.start(); } else menuScene.stop();
+}
+
+function applyAgent() {
+  const team = settings.menuTeam;
+  if (!AGENT_WEAPONS[team].includes(settings.menuWeapon)) settings.menuWeapon = SWAP[settings.menuWeapon] ?? AGENT_WEAPONS[team][0];
+  menuScene?.setLook(team, settings.menuWeapon);
+  menu.querySelectorAll<HTMLElement>('[data-agent]').forEach((b) => b.classList.toggle('on', b.dataset.agent === team));
+  const wn = menu.querySelector('.ag-wname');
+  if (wn) wn.textContent = WEAPONS[settings.menuWeapon].name;
+  const tn = menu.querySelector('.ag-team');
+  if (tn) tn.textContent = team === 'T' ? 'Terrorista' : 'Contra-Terrorista';
+  menu.querySelector('.agent')?.setAttribute('data-team', team);
+}
+
+function esc(s: string) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!); }
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fallback abaixo */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
+function flashBtn(btn: HTMLButtonElement, doneText: string) {
+  const prev = btn.dataset.orig ?? btn.textContent ?? '';
+  btn.dataset.orig = prev;
+  btn.textContent = doneText;
+  setTimeout(() => { btn.textContent = prev; }, 1500);
+}
+
+const row = (label: string, control: string) => `<label class="srow"><span>${label}</span><div class="sctl">${control}</div></label>`;
+const range = (k: string, min: number, max: number, step: number, fmt = '') => `<input data-k="${k}" type="range" min="${min}" max="${max}" step="${step}"${fmt ? ` data-fmt="${fmt}"` : ''}><output></output>`;
+const sel = (k: string, opts: [string | number, string][]) => `<select data-k="${k}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+const L3: [string, string][] = [['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta']];
+/** Opções que só valem a partir da próxima partida. */
+const NEXT = '<i class="next" title="Aplicado na próxima partida">*</i>';
+function fmtVal(inp: Element, v: unknown) {
+  const f = (inp as HTMLElement).dataset.fmt;
+  if (f === 'pct') return `${Math.round(Number(v) * 100)}%`;
+  if (f === 'fps') return Number(v) === 0 ? 'Sem limite' : `${v}`;
+  return String(v);
+}
+const check = (k: string) => `<input data-k="${k}" type="checkbox" class="tgl">`;
+const DIFF = '<option value="0">Fácil</option><option value="1">Normal</option><option value="2">Difícil</option><option value="3">Expert</option>';
+const ROUNDS = '<option value="8">8 (rápida)</option><option value="16">16</option><option value="24">24 (MR12)</option>';
+const SQ_BOTS = '<option value="0">0 (Sem bots · só humanos)</option><option value="1">1 por time</option><option value="2">2 por time</option><option value="3">3 por time</option><option value="4">4 por time</option><option value="5">5 por time (5v5)</option>';
+
+menu.innerHTML = `
+<canvas id="menu-3d" class="menu-3d"></canvas>
+<div class="menu-shade"></div>
+<header class="topnav">
+  <div class="tn-logo">EBRA<span>SHOT</span></div>
+  <button class="tn-play" data-go="scr-play"><b>▶</b> JOGAR</button>
+  <nav class="tn-tabs">
+    <button data-go="scr-main"><b>⌂</b><span>Início</span></button>
+    <button data-go="scr-crosshair"><b>⌖</b><span>Mira</span></button>
+    <button data-go="hud"><b>✥</b><span>HUD</span></button>
+    <button data-go="scr-settings"><b>⚙</b><span>Configurações</span></button>
+  </nav>
+  <div class="tn-right"><span class="tb-title"></span><span class="tb-squad" id="tb-squad"></span><span class="tb-name"></span><span class="tb-avatar">☺</span></div>
+</header>
+<div class="screens">
+<section class="screen on" id="scr-main">
+  <div class="home">
+    <div class="news">
+      <div class="news-head">Novidades</div>
+      <div class="card feature">
+        <div class="map-art"><i></i><i></i><i></i><i></i></div>
+        <div class="card-body"><small class="card-tag-in">Mapa em destaque</small><b>Sahel</b><span>Bombsites A e B, meio, túnel e passarela. Defuse 5v5 com economia por rounds.</span></div>
+      </div>
+      <div class="card">
+        <div class="card-body"><small class="card-tag-in">Squad Online</small><span>Crie um squad com código de 6 caracteres ou envie o link de convite para jogar com amigos em máquinas diferentes.</span>
+        <button class="ghost" id="home-squad-btn">Abrir Multiplayer · Squad</button></div>
+      </div>
+      <div class="card">
+        <div class="card-body"><small class="card-tag-in">Controles · PC</small></div>
+        <ul class="keys">
+          <li><kbd>WASD</kbd> mover</li><li><kbd>B</kbd> loja</li><li><kbd>Tab</kbd> placar</li>
+          <li><kbd>E</kbd> plantar / desarmar</li><li><kbd>G</kbd> dropar</li><li><kbd>Esc</kbd> menu</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-body"><small class="card-tag-in">Mobile</small><span>Joystick dinâmico, botão de tiro que também mira e HUD totalmente editável.</span>
+        <button class="ghost" data-go="hud">Abrir editor de HUD</button></div>
+      </div>
+    </div>
+    <div class="agent" data-team="T">
+      <div class="ag-head"><small>Seu personagem</small><b class="ag-team">Terrorista</b></div>
+      <div class="ag-teams"><button data-agent="T">TR</button><button data-agent="CT">CT</button></div>
+      <div class="ag-weapon">
+        <button class="ag-prev" title="Arma anterior">◀</button>
+        <span class="ag-wname">AK-47</span>
+        <button class="ag-next" title="Próxima arma">▶</button>
+      </div>
+      <div class="ag-hint">Arraste o personagem para girar</div>
+    </div>
+  </div>
+  <button class="go-btn" data-go="scr-play">JOGAR</button>
+</section>
+
+<section class="screen" id="scr-play">
+  <div class="play">
+    <div class="tabs">
+      <button class="tab on" data-tab="off">Offline · Bots</button>
+      <button class="tab" data-tab="on">Multiplayer · Squad</button>
+    </div>
+    <div class="tabpane on" data-pane="off">
+      <div class="play-grid">
+        <div class="map-tile sel">
+          <div class="map-art"><i></i><i></i><i></i><i></i></div>
+          <div class="mt-name"><b>Sahel</b><small>Defuse</small></div>
+          <span class="mt-check">✔</span>
+        </div>
+        <div class="opts">
+          ${row('Dificuldade dos bots', `<select data-k="difficulty">${DIFF}</select>`)}
+          ${row('Jogadores por time', range('botsPerTeam', 1, 5, 1))}
+          ${row('Rounds da partida', `<select data-k="maxRounds">${ROUNDS}</select>`)}
+        </div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="on">
+      <div class="opts sq-profile">
+        ${row('Seu nome', '<input id="mp-name" maxlength="16" placeholder="Seu apelido">')}
+      </div>
+      <div class="sq-hub">
+        <div class="sq-card">
+          <small class="card-tag-in">Novo grupo</small>
+          <h3>Criar Squad</h3>
+          <p class="muted">Abre um lobby privado com código de 6 dígitos e link de convite. Você escolhe times, bots e rounds antes de iniciar.</p>
+          <button type="button" class="primary sq-cta" id="sq-create-btn">＋ CRIAR SQUAD</button>
+        </div>
+        <div class="sq-card">
+          <small class="card-tag-in">Convite de amigo</small>
+          <h3>Entrar com Código</h3>
+          <p class="muted">Digite o código compartilhado pelo líder para entrar no lobby ou direto na partida em andamento.</p>
+          <div class="sq-code-form">
+            <input id="mp-code" maxlength="12" placeholder="EX: K7M9P2" autocomplete="off" spellcheck="false">
+            <button type="button" class="primary" id="sq-join-btn">ENTRAR</button>
+          </div>
+        </div>
+      </div>
+      <p id="mp-status" class="sq-status muted">Conectado ao servidor padrão. Crie um squad ou informe o código de um amigo.</p>
+      <div class="room-head"><span>Salas públicas ativas</span><button type="button" id="mp-refresh" class="ghost">⟳ Atualizar</button></div>
+      <div id="mp-rooms" class="rooms"></div>
+      <details class="sq-adv">
+        <summary>Servidor avançado (WebSocket)</summary>
+        <div class="opts">
+          ${row('Endereço WebSocket', '<input id="mp-url" spellcheck="false"><button type="button" class="ghost" id="mp-url-reset">Padrão</button>')}
+        </div>
+      </details>
+    </div>
+  </div>
+  <button class="go-btn" id="play-go">JOGAR</button>
+</section>
+
+<section class="screen" id="scr-squad">
+  <div class="squad-wrap">
+    <div class="sq-header">
+      <div class="sq-h-left">
+        <div class="sq-badges">
+          <span class="sq-pill" id="sq-vis-badge">PRIVADO</span>
+          <span class="sq-pill count" id="sq-count">1 / 10</span>
+        </div>
+        <h2 id="sq-title">Squad</h2>
+      </div>
+      <div class="sq-code-box">
+        <small>Código do Squad</small>
+        <div class="sq-code-row">
+          <strong id="sq-code-val">------</strong>
+          <button type="button" class="ghost" id="sq-copy-code">Copiar código</button>
+          <button type="button" class="primary" id="sq-copy-link">Copiar link</button>
+        </div>
+      </div>
+      <button type="button" class="danger sq-leave-btn" id="sq-leave">Sair do Squad</button>
+    </div>
+
+    <div class="sq-grid">
+      <div class="sq-col">
+        <div class="sq-box">
+          <div class="sq-box-head">
+            <span>Escolha seu time</span>
+            <div class="sq-team-pick">
+              <button type="button" data-sqteam="T">TR</button>
+              <button type="button" data-sqteam="auto">Auto</button>
+              <button type="button" data-sqteam="CT">CT</button>
+            </div>
+          </div>
+          <div class="sq-teams">
+            <div class="sq-team-col T">
+              <div class="sq-tc-head"><b>Terroristas</b><span id="sq-nt">0</span></div>
+              <div class="sq-roster" id="sq-list-T"></div>
+            </div>
+            <div class="sq-team-col CT">
+              <div class="sq-tc-head"><b>Contra-Terroristas</b><span id="sq-nct">0</span></div>
+              <div class="sq-roster" id="sq-list-CT"></div>
+            </div>
+          </div>
+          <div class="sq-auto-wrap" id="sq-auto-wrap">
+            <div class="sq-tc-head auto"><b>Automático (balanceado ao iniciar)</b><span id="sq-na">0</span></div>
+            <div class="sq-roster auto" id="sq-list-auto"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sq-col">
+        <div class="sq-box">
+          <div class="sq-box-head">
+            <span>Configurações da partida</span>
+            <small class="muted" id="sq-cfg-role"></small>
+          </div>
+          <div class="sq-cfg">
+            ${row('Bots por time', `<select id="sq-bots">${SQ_BOTS}</select>`)}
+            ${row('Dificuldade dos bots', `<select id="sq-diff">${DIFF}</select>`)}
+            ${row('Rounds da partida', `<select id="sq-rounds">${ROUNDS}</select>`)}
+            ${row('Sala privada (só por código/link)', '<input id="sq-priv" type="checkbox" class="tgl">')}
+          </div>
+        </div>
+
+        <div class="sq-box sq-chat-box">
+          <div class="sq-box-head"><span>Chat do Squad</span></div>
+          <div class="sq-chat-log" id="sq-chat-log"></div>
+          <div class="sq-chat-form">
+            <input id="sq-chat-in" maxlength="140" placeholder="Escreva para o squad..." autocomplete="off">
+            <button type="button" class="ghost" id="sq-chat-send">Enviar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p id="sq-msg" class="sq-status muted"></p>
+  </div>
+  <button class="go-btn" id="sq-action">INICIAR PARTIDA</button>
+</section>
+
+<section class="screen" id="scr-settings">
+  <div class="settings">
+    <div class="sgroup"><h3>Jogo</h3>
+      ${row('Nome', '<input data-k="name" type="text" maxlength="16">')}
+      ${row('Dificuldade dos bots', `<select data-k="difficulty">${DIFF}</select>`)}
+      ${row('Jogadores por time (com bots)', range('botsPerTeam', 1, 5, 1))}
+      ${row('Rounds da partida', `<select data-k="maxRounds">${ROUNDS}</select>`)}
+    </div>
+    <div class="sgroup"><h3>Mouse e mira</h3>
+      ${row('Sensibilidade do mouse', range('sens', 0.2, 8, 0.05))}
+      ${row('Inverter eixo Y', check('invertY'))}
+      ${row('Mira (estilo, tamanho, cor, contorno...)', '<button type="button" class="ghost xh-open" data-go="scr-crosshair">⌖ Personalizar mira</button>')}
+      ${row('Campo de visão (FOV)', range('fov', 60, 95, 1))}
+    </div>
+    <div class="sgroup"><h3>Vídeo</h3>
+      ${row('Brilho', range('gBright', 0.6, 1.6, 0.05, 'pct'))}
+      ${row('Contraste', range('gContrast', 0.7, 1.4, 0.05, 'pct'))}
+      ${row('Saturação (vibração de cores)', range('gSat', 0, 2, 0.05, 'pct'))}
+      ${row('Limite de FPS', range('gFpsCap', 0, 240, 30, 'fps'))}
+      ${row('Mostrar FPS', check('showFps'))}
+    </div>
+    <div class="sgroup"><h3>Vídeo avançado</h3>
+      ${row('Predefinição global', sel('gPreset', [['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta'], ['ultra', 'Muito alta'], ['custom', 'Personalizada']]))}
+      ${row('Escala de renderização', range('gScale', 0.5, 2, 0.05, 'pct'))}
+      ${row('Resolução dinâmica (reduz a escala se o FPS cair)', check('gDynRes'))}
+      ${row(`Antialiasing (MSAA) ${NEXT}`, check('gMsaa'))}
+      ${row('Qualidade das sombras', sel('gShadows', [['off', 'Desligadas'], ['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta (suaves)']]))}
+      ${row(`Qualidade dos efeitos (partículas, marcas de tiro, fogo) ${NEXT}`, sel('gEffects', L3))}
+      ${row(`Iluminação dinâmica (disparos e explosões) ${NEXT}`, check('gDynLights'))}
+      ${row('Distância de visão', sel('gViewDist', L3))}
+      ${row('Filtragem de textura', sel('gAniso', [[1, 'Bilinear'], [2, 'Anisotrópica 2x'], [4, 'Anisotrópica 4x'], [8, 'Anisotrópica 8x'], [16, 'Anisotrópica 16x']]))}
+      ${row('Sangue', check('gBlood'))}
+      <p class="muted sg-note">${NEXT} aplicado na próxima partida. O resto muda na hora.</p>
+    </div>
+    <div class="sgroup"><h3>Arma em primeira pessoa (viewmodel)</h3>
+      ${row('Campo de visão da arma', range('vmFov', 54, 68, 1))}
+      ${row('Deslocamento X (lado)', range('vmX', -2, 2.5, 0.5))}
+      ${row('Deslocamento Y (frente/trás)', range('vmY', -2, 2, 0.5))}
+      ${row('Deslocamento Z (altura)', range('vmZ', -2, 2, 0.5))}
+      ${row('Balanço ao andar', range('vmBob', 0, 1, 0.1, 'pct'))}
+      <div class="srow"><span>Predefinições do CS</span><div class="sctl"><button type="button" class="ghost" data-vm="desktop">Desktop</button><button type="button" class="ghost" data-vm="couch">Sofá</button><button type="button" class="ghost" data-vm="classic">Clássico</button></div></div>
+    </div>
+    <div class="sgroup"><h3>Áudio</h3>
+      ${row('Volume geral', range('volume', 0, 1, 0.05, 'pct'))}
+      ${row('Efeitos (tiros, passos, granadas)', range('volSfx', 0, 1, 0.05, 'pct'))}
+      ${row('Interface (menus, loja, acertos)', range('volUi', 0, 1, 0.05, 'pct'))}
+      ${row('Música e vinhetas de round', range('volMusic', 0, 1, 0.05, 'pct'))}
+      ${row('Ambiente (vento)', range('volAmb', 0, 1, 0.05, 'pct'))}
+      ${row('Áudio 3D para fones (HRTF)', check('hrtf'))}
+      <p class="muted sg-note">Com fones, o HRTF ajuda a saber se o som vem da frente, de trás, de cima ou de baixo. Sons atrás de paredes chegam abafados.</p>
+    </div>
+    <div class="sgroup"><h3>Mobile</h3>
+      ${row('Simular controles mobile no PC', check('forceMobile'))}
+      ${row('Sensibilidade do toque', range('touchSens', 0.2, 3, 0.05))}
+      ${row('Tiro automático (Auto-Fire)', check('autoFire'))}
+      ${row('Atraso do Auto-Fire (ms)', range('autoFireDelay', 0, 500, 10))}
+      ${row('Giroscópio (mira fina)', check('gyro'))}
+      ${row('Sensibilidade do giroscópio', range('gyroSens', 0.2, 3, 0.05))}
+      ${row('Inverter giroscópio', check('gyroInvert'))}
+    </div>
+  </div>
+  <button class="go-btn alt" id="set-back">SALVAR E VOLTAR</button>
+</section>
+<section class="screen" id="scr-crosshair"><div class="xh-root"></div><button class="go-btn alt" id="xh-back">VOLTAR</button></section>
+<section class="screen" id="scr-loading"><div class="settings"><h2 id="load-msg">Carregando...</h2></div></section>
+</div>
+`;
+
+// ----------------------------------------------------------- personagem (time e arma)
+menu.querySelectorAll<HTMLButtonElement>('[data-agent]').forEach((b) => {
+  b.onclick = () => { settings.menuTeam = b.dataset.agent as Team; saveSettings(settings); audio.ui('click'); applyAgent(); };
+});
+const cycleAgentWeapon = (dir: number) => {
+  const l = AGENT_WEAPONS[settings.menuTeam];
+  const i = l.indexOf(settings.menuWeapon);
+  settings.menuWeapon = l[(i + dir + l.length) % l.length];
+  saveSettings(settings); audio.ui('click'); applyAgent();
+};
+(menu.querySelector('.ag-prev') as HTMLButtonElement).onclick = () => cycleAgentWeapon(-1);
+(menu.querySelector('.ag-next') as HTMLButtonElement).onclick = () => cycleAgentWeapon(1);
+
+// ----------------------------------------------------------- mira
+const xhEditor = createCrosshairEditor(menu.querySelector('.xh-root') as HTMLElement, () => settings.xh, (c) => { settings.xh = c; saveSettings(settings); });
+document.getElementById('xh-back')!.onclick = () => { audio.ui('click'); show(xhBack); };
+
+// som ao passar o mouse nos botões do menu (com limite para não metralhar)
+let hoverT = 0;
+menu.addEventListener('mouseover', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  if (!b || b.contains(e.relatedTarget as Node) || !audio.ctx) return;
+  const now = performance.now();
+  if (now - hoverT < 60) return;
+  hoverT = now;
+  audio.ui('hover');
+});
+
+// ----------------------------------------------------------- navegação
+let settingsDone: (() => void) | null = null;
+let playTab: 'off' | 'on' = 'off';
+menu.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest('[data-tab]') as HTMLElement | null;
+  if (t) { setTab(t.dataset.tab as 'off' | 'on'); audio.ui('click'); return; }
+  const b = (e.target as HTMLElement).closest('[data-go]') as HTMLElement | null;
+  if (!b) return;
+  // configurações abertas durante a partida: só dá para ir à mira e voltar
+  if (settingsDone && b.dataset.go !== 'scr-crosshair') return;
+  audio.init(isTouch() || settings.forceMobile);
+  audio.ui('click');
+  const go = b.dataset.go!;
+  if (go === 'hud') { menu.classList.remove('on'); syncScene(); openHudEditor(() => show(squad ? 'scr-squad' : 'scr-main')); }
+  else if (go === 'scr-play') {
+    if (squad) { show('scr-squad'); return; }
+    if (playTab === 'on') fillOnline();
+    show(go);
+  } else show(go);
+});
+
+document.getElementById('home-squad-btn')!.onclick = () => {
+  audio.init(isTouch() || settings.forceMobile);
+  audio.ui('click');
+  if (squad) { show('scr-squad'); return; }
+  setTab('on');
+  show('scr-play');
+};
+
+document.getElementById('tb-squad')!.onclick = () => {
+  if (squad && !settingsDone) { audio.ui('click'); show('scr-squad'); }
+};
+
+function syncPlayGoLabel() {
+  const btn = document.getElementById('play-go') as HTMLButtonElement;
+  if (playTab === 'off') { btn.textContent = 'JOGAR'; return; }
+  const code = normalizeSquadCode((document.getElementById('mp-code') as HTMLInputElement).value);
+  btn.textContent = code ? 'ENTRAR NO SQUAD' : 'CRIAR SQUAD';
+}
+
+function setTab(tab: 'off' | 'on') {
+  playTab = tab;
+  menu.querySelectorAll<HTMLElement>('[data-tab]').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  menu.querySelectorAll<HTMLElement>('[data-pane]').forEach((x) => x.classList.toggle('on', x.dataset.pane === tab));
+  if (tab === 'on') fillOnline();
+  syncPlayGoLabel();
+}
+
+document.getElementById('play-go')!.onclick = () => {
+  audio.init(isTouch() || settings.forceMobile);
+  audio.ui('click');
+  if (playTab === 'off') { startOffline(); return; }
+  const code = normalizeSquadCode((document.getElementById('mp-code') as HTMLInputElement).value);
+  if (code) void joinSquadByCode(code); else void createSquad();
+};
+
+// ----------------------------------------------------------- configurações
+function fillSettings() {
+  menu.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]').forEach((inp) => {
+    const k = inp.dataset.k as keyof Settings;
+    const v = settings[k];
+    if (inp instanceof HTMLInputElement && inp.type === 'checkbox') inp.checked = !!v;
+    else inp.value = String(v);
+    const out = inp.parentElement?.querySelector('output');
+    if (out) out.textContent = fmtVal(inp, v);
+    inp.oninput = inp.onchange = async () => {
+      let val: unknown;
+      if (inp instanceof HTMLInputElement && inp.type === 'checkbox') val = inp.checked;
+      else if (inp instanceof HTMLInputElement && inp.type === 'range') val = Number(inp.value);
+      else if (typeof settings[k] === 'number') val = Number(inp.value);
+      else val = inp.value;
+      (settings as any)[k] = val;
+      if (out) out.textContent = fmtVal(inp, val);
+      // predefinição global preenche as opções; mexer numa opção vira "Personalizada"
+      if (k === 'gPreset' && val !== 'custom') { applyGfxPreset(settings, val as Exclude<GfxPreset, 'custom'>); fillSettings(); }
+      else if ((GFX_CORE_KEYS as string[]).includes(k) && settings.gPreset !== 'custom') {
+        settings.gPreset = 'custom';
+        const ps = menu.querySelectorAll<HTMLSelectElement>('[data-k="gPreset"]');
+        ps.forEach((p) => { p.value = 'custom'; });
+      }
+      game?.applyGraphics();
+      if (k === 'gyro' && val === true) {
+        const ok = await requestGyroPermission();
+        if (!ok) { settings.gyro = false; (inp as HTMLInputElement).checked = false; alert('Giroscópio não disponível ou permissão negada.'); }
+        else game?.input.enableGyro();
+      }
+      if (k === 'volume' || k.startsWith('vol') || k === 'hrtf') syncAudio();
+      saveSettings(settings);
+    };
+  });
+}
+// predefinições de viewmodel do CS:GO (viewmodel_presetpos 1/2/3)
+const VM_PRESETS: Record<string, Partial<Settings>> = {
+  desktop: { vmFov: 60, vmX: 1, vmY: 1, vmZ: -1 },
+  couch: { vmFov: 54, vmX: 0, vmY: 0, vmZ: -2 },
+  classic: { vmFov: 54, vmX: 2.5, vmY: 0, vmZ: -1.5 },
+};
+menu.querySelectorAll<HTMLButtonElement>('[data-vm]').forEach((b) => {
+  b.onclick = () => { Object.assign(settings, VM_PRESETS[b.dataset.vm!]); saveSettings(settings); fillSettings(); game?.applyGraphics(); };
+});
+
+document.getElementById('set-back')!.onclick = () => {
+  saveSettings(settings);
+  if (settingsDone) { const d = settingsDone; settingsDone = null; menu.classList.remove('on', 'ingame'); d(); }
+  else show(squad ? 'scr-squad' : 'scr-main');
+};
+
+function openSettingsInGame(done: () => void) {
+  settingsDone = done;
+  menu.classList.add('ingame');
+  menuScene?.stop();
+  show('scr-settings');
+}
+
+// ----------------------------------------------------------- partida
+async function enterFullscreen() {
+  if (!(isTouch() || settings.forceMobile)) return;
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' } as FullscreenOptions);
+    await (screen.orientation as any)?.lock?.('landscape');
+  } catch { /* opcional */ }
+}
+
+function startOffline() {
+  void enterFullscreen();
+  const conn = new LocalConnection(settings.name || 'Jogador', { bots: settings.botsPerTeam, difficulty: settings.difficulty, maxRounds: settings.maxRounds });
+  launch(conn);
+}
+
+function launch(conn: LocalConnection | WsConnection) {
+  (window as any).__ebrashot = () => game;
+  menu.classList.remove('on');
+  menuScene?.stop();
+  game = new Game(app, {
+    settings, conn, audio,
+    onExit: (reason) => {
+      game = null; settingsDone = null; menu.classList.remove('ingame');
+      show('scr-main');
+      if (reason) alert(reason);
+    },
+    onOpenSettings: openSettingsInGame,
+  });
+}
+
+// ----------------------------------------------------------- multiplayer & squad
+const mpName = document.getElementById('mp-name') as HTMLInputElement;
+const mpCode = document.getElementById('mp-code') as HTMLInputElement;
+const mpUrl = document.getElementById('mp-url') as HTMLInputElement;
+const mpStatus = document.getElementById('mp-status')!;
+
+function setMpStatus(msg: string, isError = false) {
+  mpStatus.textContent = msg;
+  mpStatus.classList.toggle('err', isError);
+}
+
+function getServerUrl(): string {
+  const v = mpUrl.value.trim();
+  return v || defaultServerUrl();
+}
+
+function getPlayerName(): string {
+  const n = mpName.value.trim() || settings.name.trim() || 'Jogador';
+  settings.name = n;
+  saveSettings(settings);
+  const nm = menu.querySelector('.tb-name');
+  if (nm) nm.textContent = n;
+  return n;
+}
+
+function updateTopSquadPill() {
+  const el = document.getElementById('tb-squad')!;
+  if (squad) {
+    el.textContent = `SQUAD ${squad.state.code}`;
+    el.classList.add('on');
+  } else {
+    el.textContent = '';
+    el.classList.remove('on');
+  }
+}
+
+function clearSquadQueryParam() {
+  const u = new URL(location.href);
+  if (u.searchParams.has('squad')) {
+    u.searchParams.delete('squad');
+    history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+  }
+}
+
+function fillOnline() {
+  mpName.value = settings.name;
+  if (!mpUrl.value) mpUrl.value = defaultServerUrl();
+  syncPlayGoLabel();
+  void refreshRooms();
+}
+
+async function refreshRooms() {
+  const url = getServerUrl();
+  const box = document.getElementById('mp-rooms')!;
+  box.innerHTML = '<p class="muted">Buscando salas...</p>';
+  try {
+    const rooms = await listRooms(url);
+    box.innerHTML = rooms.length
+      ? rooms.map((r) => `
+          <button type="button" class="room" data-code="${esc(r.code)}">
+            <div><b>${esc(r.name)}</b> <small class="room-code">${esc(r.code)}</small></div>
+            <span><i class="room-st ${r.status}">${r.status === 'lobby' ? 'Lobby' : 'Em jogo'}</i> · ${r.humans} humanos · ${r.players}/${r.max}</span>
+          </button>`).join('')
+      : '<p class="muted">Nenhuma sala pública ativa. Crie um squad ou entre com um código!</p>';
+    box.querySelectorAll<HTMLButtonElement>('.room').forEach((b) => {
+      b.onclick = () => { void joinSquadByCode(b.dataset.code!); };
+    });
+    if (!mpStatus.classList.contains('err')) setMpStatus('Servidor online. Crie um squad ou entre com o código de um amigo.');
+  } catch (err) {
+    box.innerHTML = '';
+    setMpStatus(`Servidor indisponível (${(err as Error).message}). Rode "npm run dev" ou "npm start" para hospedar.`, true);
+  }
+}
+
+function attachSquadSession(session: SquadSession) {
+  squad?.leave();
+  squad = session;
+  updateTopSquadPill();
+  const chatLog = document.getElementById('sq-chat-log')!;
+  chatLog.innerHTML = `<div class="sq-chat-sys">Squad <b>${esc(session.state.code)}</b> pronto! Envie o código ou o link para seus amigos.</div>`;
+  const sqMsg = document.getElementById('sq-msg')!;
+  sqMsg.textContent = '';
+  sqMsg.classList.remove('err');
+
+  session.onUpdate = (s) => renderSquad(s);
+  session.onChat = (m) => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'sq-chat-row';
+    const tmCls = m.team === 'T' ? 'T' : m.team === 'CT' ? 'CT' : '';
+    rowEl.innerHTML = `<b class="${tmCls}">${esc(m.from)}:</b> <span>${esc(m.text)}</span>`;
+    chatLog.appendChild(rowEl);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  };
+  session.onError = (msg) => {
+    sqMsg.textContent = msg;
+    sqMsg.classList.add('err');
+    audio.ui('deny');
+  };
+  session.onStart = (conn) => {
+    squad = null;
+    updateTopSquadPill();
+    clearSquadQueryParam();
+    void enterFullscreen();
+    launch(conn);
+  };
+  session.onClose = (reason) => {
+    squad = null;
+    updateTopSquadPill();
+    clearSquadQueryParam();
+    if (!game) {
+      setTab('on');
+      show('scr-play');
+      setMpStatus(reason, true);
+    }
+  };
+
+  renderSquad(session.state);
+  show('scr-squad');
+}
+
+function renderSquad(s: SquadState) {
+  const isHost = s.you === s.hostId;
+  const me = s.members.find((m) => m.id === s.you);
+
+  document.getElementById('sq-title')!.textContent = s.name;
+  document.getElementById('sq-code-val')!.textContent = s.code;
+  const visBadge = document.getElementById('sq-vis-badge')!;
+  visBadge.textContent = s.cfg.isPrivate ? 'PRIVADO' : 'PÚBLICO';
+  visBadge.classList.toggle('pub', !s.cfg.isPrivate);
+  document.getElementById('sq-count')!.textContent = `${s.members.length} / ${s.max}`;
+
+  // botões de escolha de time do jogador local
+  menu.querySelectorAll<HTMLButtonElement>('[data-sqteam]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.sqteam === (me?.team ?? 'auto'));
+  });
+
+  // listas por time
+  const renderList = (elId: string, list: SquadState['members']) => {
+    const box = document.getElementById(elId)!;
+    box.innerHTML = list.length
+      ? list.map((m) => `
+          <div class="sq-member ${m.id === s.you ? 'me' : ''}">
+            <div class="sq-m-name">
+              ${m.host ? '<span class="sq-crown" title="Líder do squad">★</span>' : ''}
+              <b>${esc(m.name)}</b>
+              ${m.id === s.you ? '<small>(você)</small>' : ''}
+            </div>
+            <div class="sq-m-right">
+              ${m.ready ? '<span class="sq-ready">PRONTO</span>' : '<span class="sq-wait">...</span>'}
+              ${isHost && m.id !== s.you ? `<button type="button" class="sq-kick" data-kick="${m.id}" title="Remover do squad">✕</button>` : ''}
+            </div>
+          </div>`).join('')
+      : '<div class="sq-empty">Nenhum jogador</div>';
+    box.querySelectorAll<HTMLButtonElement>('[data-kick]').forEach((b) => {
+      b.onclick = () => { audio.ui('click'); squad?.kick(Number(b.dataset.kick)); };
+    });
+  };
+
+  const listT = s.members.filter((m) => m.team === 'T');
+  const listCT = s.members.filter((m) => m.team === 'CT');
+  const listAuto = s.members.filter((m) => m.team === 'auto');
+  document.getElementById('sq-nt')!.textContent = String(listT.length);
+  document.getElementById('sq-nct')!.textContent = String(listCT.length);
+  document.getElementById('sq-na')!.textContent = String(listAuto.length);
+  renderList('sq-list-T', listT);
+  renderList('sq-list-CT', listCT);
+  renderList('sq-list-auto', listAuto);
+  document.getElementById('sq-auto-wrap')!.classList.toggle('empty', listAuto.length === 0);
+
+  // configurações (editáveis só pelo líder)
+  const botsSel = document.getElementById('sq-bots') as HTMLSelectElement;
+  const diffSel = document.getElementById('sq-diff') as HTMLSelectElement;
+  const roundsSel = document.getElementById('sq-rounds') as HTMLSelectElement;
+  const privChk = document.getElementById('sq-priv') as HTMLInputElement;
+  botsSel.value = String(s.cfg.botsPerTeam);
+  diffSel.value = String(s.cfg.difficulty);
+  roundsSel.value = String(s.cfg.maxRounds);
+  privChk.checked = s.cfg.isPrivate;
+  botsSel.disabled = diffSel.disabled = roundsSel.disabled = privChk.disabled = !isHost;
+  document.getElementById('sq-cfg-role')!.textContent = isHost ? 'Você é o líder' : 'Somente o líder altera';
+
+  // botão principal de ação
+  const actBtn = document.getElementById('sq-action') as HTMLButtonElement;
+  if (isHost) {
+    actBtn.textContent = 'INICIAR PARTIDA';
+    actBtn.classList.remove('alt');
+  } else if (me?.ready) {
+    actBtn.textContent = 'PRONTO · AGUARDANDO LÍDER';
+    actBtn.classList.add('alt');
+  } else {
+    actBtn.textContent = 'MARCAR PRONTO';
+    actBtn.classList.remove('alt');
+  }
+  updateTopSquadPill();
+}
+
+async function createSquad() {
+  const name = getPlayerName();
+  const url = getServerUrl();
+  setMpStatus('Criando squad...');
+  try {
+    const session = await SquadSession.create(url, name, {
+      botsPerTeam: settings.botsPerTeam,
+      difficulty: settings.difficulty,
+      maxRounds: settings.maxRounds,
+      isPrivate: true,
+    });
+    attachSquadSession(session);
+  } catch (err) {
+    setMpStatus((err as Error).message, true);
+    audio.ui('deny');
+  }
+}
+
+async function joinSquadByCode(rawCode: string) {
+  const code = normalizeSquadCode(rawCode);
+  if (!code) { setMpStatus('Digite um código de squad válido.', true); mpCode.focus(); return; }
+  const name = getPlayerName();
+  const url = getServerUrl();
+  setMpStatus(`Entrando no squad ${code}...`);
+  try {
+    const res = await SquadSession.join(url, code, name);
+    if (res.mode === 'lobby') {
+      attachSquadSession(res.session);
+    } else {
+      clearSquadQueryParam();
+      void enterFullscreen();
+      launch(res.conn);
+    }
+  } catch (err) {
+    setMpStatus((err as Error).message, true);
+    audio.ui('deny');
+  }
+}
+
+// eventos da tela online e do lobby de squad
+mpCode.oninput = () => {
+  mpCode.value = normalizeSquadCode(mpCode.value);
+  syncPlayGoLabel();
+};
+mpCode.onkeydown = (e) => { if (e.key === 'Enter') void joinSquadByCode(mpCode.value); };
+mpName.onkeydown = (e) => { if (e.key === 'Enter' && normalizeSquadCode(mpCode.value)) void joinSquadByCode(mpCode.value); };
+document.getElementById('sq-create-btn')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); void createSquad(); };
+document.getElementById('sq-join-btn')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); void joinSquadByCode(mpCode.value); };
+document.getElementById('mp-refresh')!.onclick = () => { audio.ui('click'); void refreshRooms(); };
+document.getElementById('mp-url-reset')!.onclick = () => { mpUrl.value = defaultServerUrl(); void refreshRooms(); };
+
+document.getElementById('sq-copy-code')!.onclick = async (e) => {
+  if (!squad) return;
+  audio.ui('click');
+  if (await copyText(squad.state.code)) flashBtn(e.currentTarget as HTMLButtonElement, 'Copiado!');
+};
+document.getElementById('sq-copy-link')!.onclick = async (e) => {
+  if (!squad) return;
+  audio.ui('click');
+  if (await copyText(squadInviteUrl(squad.state.code))) flashBtn(e.currentTarget as HTMLButtonElement, 'Link copiado!');
+};
+document.getElementById('sq-leave')!.onclick = () => {
+  audio.ui('click');
+  squad?.leave();
+  squad = null;
+  updateTopSquadPill();
+  clearSquadQueryParam();
+  setTab('on');
+  show('scr-play');
+};
+
+menu.querySelectorAll<HTMLButtonElement>('[data-sqteam]').forEach((b) => {
+  b.onclick = () => { audio.ui('click'); squad?.setTeam(b.dataset.sqteam as SquadTeam); };
+});
+
+const sendSquadCfg = () => {
+  if (!squad || squad.state.you !== squad.state.hostId) return;
+  squad.updateConfig({
+    botsPerTeam: Number((document.getElementById('sq-bots') as HTMLSelectElement).value),
+    difficulty: Number((document.getElementById('sq-diff') as HTMLSelectElement).value),
+    maxRounds: Number((document.getElementById('sq-rounds') as HTMLSelectElement).value),
+    isPrivate: (document.getElementById('sq-priv') as HTMLInputElement).checked,
+  });
+};
+document.getElementById('sq-bots')!.onchange = sendSquadCfg;
+document.getElementById('sq-diff')!.onchange = sendSquadCfg;
+document.getElementById('sq-rounds')!.onchange = sendSquadCfg;
+document.getElementById('sq-priv')!.onchange = sendSquadCfg;
+
+document.getElementById('sq-action')!.onclick = () => {
+  if (!squad) return;
+  audio.init(isTouch() || settings.forceMobile);
+  audio.ui('click');
+  const s = squad.state;
+  if (s.you === s.hostId) {
+    squad.startMatch();
+  } else {
+    const me = s.members.find((m) => m.id === s.you);
+    squad.setReady(!me?.ready);
+  }
+};
+
+const sqChatIn = document.getElementById('sq-chat-in') as HTMLInputElement;
+const sendLobbyChat = () => {
+  const txt = sqChatIn.value.trim();
+  if (!txt || !squad) return;
+  squad.sendChat(txt);
+  sqChatIn.value = '';
+};
+document.getElementById('sq-chat-send')!.onclick = sendLobbyChat;
+sqChatIn.onkeydown = (e) => { if (e.key === 'Enter') sendLobbyChat(); };
+
+// atalhos de URL: ?play=offline ou ?squad=CODIGO
+const params = new URLSearchParams(location.search);
+const inviteCode = normalizeSquadCode(params.get('squad') ?? '');
+show('scr-main');
+if (params.get('play') === 'offline') {
+  startOffline();
+} else if (inviteCode) {
+  setTab('on');
+  show('scr-play');
+  mpCode.value = inviteCode;
+  syncPlayGoLabel();
+  if (settings.name && settings.name !== 'Jogador') {
+    void joinSquadByCode(inviteCode);
+  } else {
+    setMpStatus(`Convite recebido para o squad ${inviteCode}! Digite seu nome e clique em ENTRAR.`);
+    mpName.focus();
+    mpName.select();
+  }
+}
