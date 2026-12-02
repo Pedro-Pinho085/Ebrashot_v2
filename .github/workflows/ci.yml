@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Verificar tipos
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Navegação dos mapas
+        run: npm run check:maps
+
+      - name: Simular todos os modos em todos os mapas
+        run: npm run sim -- all
+
+      - name: Teste multiplayer (servidor real)
+        run: |
+          PORT=3000 npm start > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/health > /dev/null && break
+            sleep 1
+          done
+          npm run test:mp
+
+      - name: Log do servidor
+        if: failure()
+        run: cat server.log || true
