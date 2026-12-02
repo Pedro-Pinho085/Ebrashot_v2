@@ -1,6 +1,6 @@
 # Ebrashot
 
-FPS tático 3D low poly para navegador, no modo Defuse (C4) com economia por rounds. Roda em PC e celular. Tem modo offline contra bots e multiplayer com servidor autoritativo. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
+FPS tático 3D low poly para navegador, com 6 mapas e 6 modos (do Competitivo com C4 e economia ao Mata-mata). Roda em PC e celular. Tem modo offline contra bots e multiplayer em squad com servidor autoritativo. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
 
 ## Como rodar
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Abra `http://localhost:5173` e clique em **Jogar Offline (vs Bots)**. O `npm run dev` também sobe o servidor multiplayer na mesma porta (WebSocket em `/ws`). Pelo celular na mesma rede Wi-Fi, use o endereço "Network" que o Vite mostra no terminal.
+Abra `http://localhost:5173`, clique em **JOGAR**, escolha o modo e o mapa, deixe a aba **Offline · Bots** selecionada e clique em **JOGAR** de novo. O link `http://localhost:5173/?play=offline` pula o menu e começa direto com as últimas configurações usadas. O `npm run dev` também sobe o servidor multiplayer na mesma porta (WebSocket em `/ws`). Pelo celular na mesma rede Wi-Fi, use o endereço "Network" que o Vite mostra no terminal.
 
 Produção (build estático + servidor de jogo numa porta só):
 
@@ -34,7 +34,7 @@ Outros scripts:
 - `npm run sim -- 8 2 wingman vila` simula sem render uma partida só com bots (rounds, dificuldade, modo, mapa) e imprime placar, plantios, desarmes e kills.
 - `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar.
 - `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
-- `npm run test:mp` conecta dois clientes WebSocket num servidor já rodando e verifica sincronização, ack de comandos e replicação.
+- `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder e squad com modo e mapa escolhidos.
 - `npm run typecheck` roda só a verificação de tipos.
 
 ## Mapas e modos
@@ -72,7 +72,7 @@ A navegação dos bots é gerada automaticamente a partir da geometria de cada m
 **Mobile (estilo Standoff 2):**
 
 - O joystick esquerdo é dinâmico. A zona interna anda em silêncio e a borda corre.
-- O botão de tiro também mira: segure e arraste o mesmo dedo.
+- O botão de tiro também mira: segure e arraste o mesmo dedo. Segurando o botão, as pistolas disparam em sequência.
 - Há botões para pular, agachar, luneta, recarregar, usar, granada, loja, placar, dropar, inspecionar e menu, além de uma barra de armas.
 - O giroscópio (opcional) fica nas Configurações.
 - O **Editor de HUD** permite arrastar, redimensionar e mudar a opacidade de cada botão. O layout fica salvo no `localStorage`.
@@ -85,15 +85,18 @@ src/shared/   simulação determinística compartilhada por cliente, servidor e 
   player.ts     movimento estilo Source (aceleração, atrito, air-strafe, step-up, agachar), armas, spray, hitboxes
   match.ts      partida autoritativa: rounds, economia, C4, granadas, dano, wallbang, lag compensation, snapshots
   bot.ts        IA: compra por saldo, navegação A* em waypoints, plant/defuse, mira com reação/erro, controle de spray
-  map.ts        mapa original "Sahel" (Bombsites A/B, meio, túnel, passarela) descrito como dados
+  map.ts        tipos dos mapas (caixas, materiais, bombsites, spawns, tema) e resistência dos materiais a wallbang
+  maps.ts       os 6 mapas descritos como dados
+  navgen.ts     gera a malha de navegação dos bots a partir da geometria do mapa
+  modes.ts      regras de cada modo (tamanho dos times, economia, rounds, renascimento, bombsites)
   world.ts      colisão AABB com broadphase, raycast e segmentos para penetração
 src/client/   Three.js: render, viewmodel procedural, efeitos com pooling, HUD em DOM, entrada, áudio Web Audio
-server/       WebSocket (ws): salas, loop de 64 ticks, snapshots a ~21 Hz, validação e limite de mensagens
+server/       WebSocket (ws): squads com código, salas públicas, loop de 64 ticks, snapshots a ~21 Hz, validação e limite de mensagens
 ```
 
 - **Uma única fonte de verdade.** O modo offline roda a mesma classe `Match` do servidor dentro do navegador. Bots e humanos geram o mesmo `Cmd` (mover, olhar, atirar, recarregar, trocar de arma, usar).
 - **Netcode.** O cliente faz predição local e, a cada snapshot, reconcilia com o estado do servidor e reaplica os comandos que ainda não foram confirmados. Os outros jogadores são interpolados com um atraso de cerca de 110 ms. O servidor compensa o lag do hitscan voltando as hitboxes até o tick que o atirador estava vendo. O spread usa um RNG com seed, então cliente e servidor calculam o mesmo desvio.
-- **Performance.** Cada arma e cada parte de personagem é uma geometria mesclada com cores por vértice, e o mapa inteiro é um único draw call. Decals e partículas usam `InstancedMesh`, e traçantes, fumaça e fogo vêm de pools. O DPR se ajusta sozinho conforme o tempo de frame. Não há sombras em tempo real: a iluminação é hemisférica + direcional, com AO falso nos vértices.
+- **Performance.** Cada arma e cada parte de personagem é uma geometria mesclada com cores por vértice, e o mapa inteiro é um único draw call. Decals e partículas usam `InstancedMesh`, e traçantes, fumaça e fogo vêm de pools. O DPR se ajusta sozinho conforme o tempo de frame. Não há sombras em tempo real: a iluminação é hemisférica + direcional, com AO falso nos vértices. No build, o Three.js fica num arquivo separado (reaproveitado do cache entre versões) e o código da partida é baixado em segundo plano enquanto o menu está aberto.
 
 ## Limitações conhecidas
 
