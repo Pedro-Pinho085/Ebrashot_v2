@@ -3,6 +3,8 @@
 // 2) Iniciar partida do lobby, verificar ~21 Hz snapshots, ack de movimento e replicação
 // 3) Terceiro jogador entrando no meio da partida usando o mesmo código do squad
 // 4) Migração automática de líder quando o dono sai do lobby
+// 5) Squad com modo e mapa escolhidos
+// 6) Segurança e rede: speedhack bloqueado, ping medido pelo servidor, compressão, reconexão na mesma vaga
 // Uso: com o servidor rodando (npm start ou npm run dev), execute: npm run test:mp
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
@@ -16,7 +18,7 @@ class TestClient {
   snaps: Snapshot[] = [];
   chats: { from: string; text: string }[] = [];
   errors: string[] = [];
-  started: { id: number; code: string; room: string; mode: string; map: string } | null = null;
+  started: { id: number; code: string; room: string; mode: string; map: string; token: string } | null = null;
   rooms: any[] | null = null;
   kicked: string | null = null;
   private waiters: ((m: ServerMsg) => boolean)[] = [];
@@ -29,7 +31,7 @@ class TestClient {
       else if (m.t === 'snap') this.snaps.push(m.s);
       else if (m.t === 'chat') this.chats.push({ from: m.from, text: m.text });
       else if (m.t === 'error') this.errors.push(m.msg);
-      else if (m.t === 'started') this.started = { id: m.id, code: m.code, room: m.room, mode: m.mode, map: m.map };
+      else if (m.t === 'started') this.started = { id: m.id, code: m.code, room: m.room, mode: m.mode, map: m.map, token: m.token };
       else if (m.t === 'rooms') this.rooms = m.rooms;
       else if (m.t === 'kicked') this.kicked = m.reason;
       this.waiters = this.waiters.filter((fn) => !fn(m));
@@ -61,6 +63,44 @@ class TestClient {
   }
 
   close() { try { this.ws.close(); } catch { /* */ } }
+
+  /** Bytes que chegaram pela rede (já comprimidos, se houver compressão). */
+  bytesRead() { return (this.ws as unknown as { _socket: { bytesRead: number } })._socket.bytesRead; }
+
+  /** Cria um squad sozinho (sem bots), inicia a partida e espera o round ficar ao vivo. */
+  static async soloLive(name: string): Promise<TestClient> {
+    const c = await TestClient.connect();
+    const sq = c.waitFor('squad');
+    c.send({ t: 'create_squad', name, cfg: { botsPerTeam: 0, mode: 'competitive', map: 'sahel' } });
+    await sq;
+    const st = c.waitFor('started');
+    c.send({ t: 'squad_start' });
+    await st;
+    await c.waitFor('snap', (m) => m.s.round.phase === 'live', 15000);
+    return c;
+  }
+
+  /**
+   * Anda para frente por `ms` enviando `perTick` comandos por tick de 64 Hz.
+   * Retorna a velocidade em regime (m/s), medida depois de 400 ms, com o envio ainda rolando.
+   */
+  async walk(ms: number, perTick: number): Promise<number> {
+    const s0 = this.snaps.at(-1)!.me!.st;
+    let seq = (this.snaps.at(-1)!.ack ?? 0) + 1;
+    const t = setInterval(() => {
+      const c = Array.from({ length: 2 * perTick }, () => ({ seq: seq++, yaw: s0.yaw, pitch: 0, mx: 0, mz: 1, btn: 0, wpn: '' as const, rt: 0, as: false }));
+      this.send({ t: 'cmd', c });
+    }, 1000 / 32);
+    await new Promise((r) => setTimeout(r, 400));
+    const a = { ...this.snaps.at(-1)!.me!.st.pos };
+    const ta = performance.now();
+    await new Promise((r) => setTimeout(r, ms - 400));
+    const b = this.snaps.at(-1)!.me!.st.pos;
+    const tb = performance.now();
+    clearInterval(t);
+    await new Promise((r) => setTimeout(r, 400));
+    return Math.hypot(b.x - a.x, b.z - a.z) / ((tb - ta) / 1000);
+  }
 }
 
 (async () => {
@@ -201,6 +241,67 @@ class TestClient {
   assert.equal(wSnap.players.length, 4, `Wingman deve ter 2v2, obteve ${wSnap.players.length} jogadores`);
   console.log('9) Squad em Wingman/Gelo OK:', wSnap.players.length, 'jogadores, máx', w1Sq.max, 'humanos');
   w1.close();
+
+  // ------------------------------------------------------------------ 6. Segurança e rede
+  // 6a) Mandar comandos a mais não acelera o jogador (antes: 8x comandos = 6,7x mais rápido)
+  const s1 = await TestClient.soloLive('Normal');
+  const normal = await s1.walk(1500, 1);
+  s1.close();
+  const s8 = await TestClient.soloLive('Hack');
+  const flooded = await s8.walk(1500, 8);
+  assert.ok(normal > 3, `Andar normal deveria mover o jogador (${normal.toFixed(2)} m/s)`);
+  assert.ok(flooded < normal * 1.15, `8x comandos não pode acelerar: normal ${normal.toFixed(2)} m/s, com flood ${flooded.toFixed(2)} m/s`);
+  console.log(`10) Speedhack bloqueado: normal ${normal.toFixed(2)} m/s, mandando 8x comandos ${flooded.toFixed(2)} m/s`);
+
+  // 6b) O ping vem da medição do servidor, não do que o cliente informa
+  s8.send({ t: 'ping', ts: 0, rtt: 999 });
+  await new Promise((r) => setTimeout(r, 2500));
+  const myPing = s8.snaps.at(-1)!.players.find((p) => p.id === s8.started!.id)!.ping;
+  assert.ok(myPing < 200, `Ping deveria ser o medido pelo servidor (local), obteve ${myPing} ms`);
+  console.log(`11) Ping medido pelo servidor: ${myPing} ms (o cliente mentiu 999 ms)`);
+
+  // 6c) Compressão do WebSocket ativa e efetiva
+  assert.match(s8.ws.extensions, /permessage-deflate/, 'Servidor deveria negociar permessage-deflate');
+  const b0 = s8.bytesRead();
+  const n0 = s8.snaps.length;
+  let raw = 0;
+  const countRaw = (d: WebSocket.RawData) => { raw += Buffer.byteLength(String(d)); };
+  s8.ws.on('message', countRaw);
+  await new Promise((r) => setTimeout(r, 2000));
+  s8.ws.off('message', countRaw);
+  const wire = s8.bytesRead() - b0;
+  const perSnap = (s8.snaps.length - n0) || 1;
+  assert.ok(wire < raw * 0.6, `Compressão deveria reduzir bem a banda: ${wire} B na rede para ${raw} B de JSON`);
+  console.log(`12) Compressão: ${(raw / perSnap / 1024).toFixed(2)} KB de JSON por snapshot viram ${(wire / perSnap / 1024).toFixed(2)} KB na rede (${Math.round((1 - wire / raw) * 100)}% menos)`);
+
+  // 6d) Queda de conexão: a vaga fica reservada e o jogador volta com o token
+  const myId = s8.started!.id;
+  const { code, token } = s8.started!;
+  const kills0 = s8.snaps.at(-1)!.players.find((p) => p.id === myId)!.k;
+  s8.ws.terminate(); // simula a rede caindo (sem fechamento limpo)
+  await new Promise((r) => setTimeout(r, 1500));
+  const back = await TestClient.connect();
+  const backP = back.waitFor('started');
+  back.send({ t: 'join_squad', code, name: '', token, rejoin: true });
+  const reSt = await backP;
+  assert.equal(reSt.id, myId, 'Deveria voltar para o mesmo jogador');
+  const reSnap = (await back.waitFor('snap')).s;
+  assert.ok(reSnap.me, 'Deveria receber o próprio estado ao voltar');
+  assert.equal(reSnap.players.find((p) => p.id === myId)!.k, kills0, 'Placar deveria ser preservado');
+  assert.ok(reSnap.players.filter((p) => !p.bot).length === 1, 'Não pode existir jogador duplicado após reconectar');
+  // ainda controla o personagem (o bot que assumiu na queda saiu)
+  const moved = await back.walk(1000, 1);
+  assert.ok(moved > 3, `Após reconectar o jogador deveria responder aos comandos (${moved.toFixed(2)} m/s)`);
+  console.log(`13) Reconexão OK: mesmo id ${reSt.id}, placar preservado, controle devolvido (${moved.toFixed(2)} m/s)`);
+
+  // token inválido com rejoin não entra como jogador novo
+  const bad = await TestClient.connect();
+  const badErr = bad.waitFor('error');
+  bad.send({ t: 'join_squad', code, name: 'X', token: 'token-falso', rejoin: true });
+  await badErr;
+  bad.close();
+  console.log('14) Token inválido recusado sem criar jogador novo');
+  back.close();
 
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);
