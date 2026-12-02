@@ -129,7 +129,8 @@ export type ClientMsg =
   | { t: 'list' }
   | { t: 'join'; room: string; name: string; team?: SquadTeam; bots?: number; diff?: number; mode?: ModeId; map?: MapId; rounds?: number }
   | { t: 'create_squad'; name: string; title?: string; cfg?: Partial<SquadConfig> }
-  | { t: 'join_squad'; code: string; name: string }
+  /** token: volta para a vaga após cair; rejoin: só reconecta, nunca entra como jogador novo */
+  | { t: 'join_squad'; code: string; name: string; token?: string; rejoin?: boolean }
   | { t: 'squad_team'; team: SquadTeam }
   | { t: 'squad_ready'; ready: boolean }
   | { t: 'squad_cfg'; cfg: Partial<SquadConfig> }
@@ -138,14 +139,14 @@ export type ClientMsg =
   | { t: 'cmd'; c: Cmd[] }
   | { t: 'buy'; item: BuyItemId }
   | { t: 'team'; team: Team }
-  | { t: 'ping'; ts: number; rtt: number }
+  | { t: 'ping'; ts: number; rtt?: number }
   | { t: 'chat'; text: string };
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }
-  | { t: 'welcome'; id: number; room: string; code?: string; mode: ModeId; map: MapId }
+  | { t: 'welcome'; id: number; room: string; code?: string; mode: ModeId; map: MapId; token: string }
   | { t: 'squad'; s: SquadState }
-  | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId }
+  | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId; token: string }
   | { t: 'kicked'; reason: string }
   | { t: 'snap'; s: Snapshot }
   | { t: 'pong'; ts: number }

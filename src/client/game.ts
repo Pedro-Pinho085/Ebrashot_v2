@@ -272,6 +272,15 @@ export class Game {
     document.getElementById('hud')!.appendChild(this.clickEl);
     this.conn.onSnapshot = (s) => this.onSnapshot(s);
     this.conn.onClose = (r) => this.exit(r);
+    this.conn.onStatus = (st) => {
+      if (st === 'reconnecting') {
+        this.hud.banner('RECONECTANDO...<small>Um bot joga no seu lugar enquanto isso</small>', '', 60);
+      } else {
+        // comandos feitos enquanto estava fora nunca chegaram ao servidor: não reaplica
+        this.pending = [];
+        this.hud.banner('RECONECTADO', 'go', 1.5);
+      }
+    };
     window.addEventListener('resize', this.onResize);
     this.resize();
     this.vm.warm();

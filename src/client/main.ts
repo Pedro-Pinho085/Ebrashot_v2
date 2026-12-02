@@ -6,7 +6,7 @@ import { openHudEditor } from './hud/hudEditor';
 import { isTouch, requestGyroPermission } from './input/input';
 import { MenuScene } from './menuScene';
 import {
-  type Connection, SquadSession, defaultServerUrl, listRooms, normalizeSquadCode, squadInviteUrl,
+  type Connection, SquadSession, WsConnection, defaultServerUrl, listRooms, loadRejoin, normalizeSquadCode, saveRejoin, squadInviteUrl,
 } from './net';
 import type { Team } from '../shared/constants';
 import type { SquadState, SquadTeam } from '../shared/protocol';
@@ -936,6 +936,13 @@ sqChatIn.onkeydown = (e) => { if (e.key === 'Enter') sendLobbyChat(); };
 const params = new URLSearchParams(location.search);
 const inviteCode = normalizeSquadCode(params.get('squad') ?? '');
 show('scr-main');
+const rejoin = loadRejoin();
+if (rejoin) {
+  // a aba foi recarregada no meio de uma partida online: tenta voltar para a mesma vaga
+  WsConnection.rejoin(rejoin)
+    .then((conn) => { if (!game) void launch(conn); else conn.close(); })
+    .catch(() => saveRejoin(null));
+}
 if (params.get('play') === 'offline') {
   void startOffline();
 } else if (inviteCode) {

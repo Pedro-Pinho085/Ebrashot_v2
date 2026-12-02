@@ -50,7 +50,21 @@ export interface ServerPlayer extends PlayerState {
   level: number;
   /** proteção ao renascer */
   protectUntil: number;
+  /** comandos que o jogador ainda pode executar (ganha 1 por tick; impede speedhack) */
+  cmdBudget: number;
+  /** humano desconectado: um bot controla o personagem até ele voltar */
+  away: boolean;
 }
+
+/**
+ * Quantos comandos de um humano podem se acumular para um único tick.
+ * Absorve rajadas normais de rede (o cliente envia em lotes e pacotes chegam juntos),
+ * mas na média ninguém executa mais de 1 comando por tick.
+ */
+const CMD_BURST = 6;
+/** Folga da lag compensation além do RTT: atraso de interpolação do cliente (7 ticks) + lotes e oscilação. */
+const REWIND_SLACK_TICKS = 13;
+const REWIND_MAX_TICKS = 38;
 
 export interface Smoke { id: number; pos: V3; age: number; life: number }
 export interface Fire { id: number; pos: V3; r: number; age: number; life: number; owner: number; team: Team }
@@ -119,7 +133,7 @@ export class Match {
       name: name.slice(0, 16) || 'Jogador', team: tm, isBot, money: this.mode.startMoney, hp: 100, armor: 0, helmet: false, kit: false,
       kills: 0, deaths: 0, assists: 0, queue: [], lastSeq: 0, lastCmd: emptyCmd(), brain: null as BotBrain | null,
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
-      spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0,
+      spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
@@ -173,9 +187,31 @@ export class Match {
     this.balanceBots();
   }
 
+  /**
+   * Marca um humano como desconectado (um bot assume o personagem) ou de volta.
+   * O dinheiro, o placar e o lugar no time ficam guardados.
+   */
+  setAway(id: number, away: boolean) {
+    const p = this.players.get(id);
+    if (!p || p.isBot || p.away === away) return;
+    p.away = away;
+    p.queue.length = 0;
+    p.cmdBudget = 0;
+    if (away) {
+      p.brain = new BotBrain(this.opts.difficulty);
+      p.brain.onRoundStart(this, p, 0);
+      p.brain.onSpawn(this, p);
+      this.broadcast({ e: 'msg', text: `${p.name} caiu. Um bot joga no lugar até ele voltar.` });
+    } else {
+      p.brain = null;
+      p.events.length = 0; // não despeja os eventos acumulados enquanto estava fora
+      this.broadcast({ e: 'msg', text: `${p.name} voltou.` });
+    }
+  }
+
   queueCmd(id: number, cmd: Cmd) {
     const p = this.players.get(id);
-    if (!p || p.isBot) return;
+    if (!p || p.isBot || p.away) return;
     if (p.queue.length < 24) p.queue.push(sanitizeCmd(cmd));
   }
 
@@ -450,12 +486,17 @@ export class Match {
 
     for (const p of this.players.values()) {
       if (p.brain) {
-        const cmd = p.brain.think(this, p);
-        this.processCmd(p, cmd);
+        const seq = p.lastSeq;
+        this.processCmd(p, p.brain.think(this, p));
+        // humano ausente: o bot não pode bagunçar o ack que o cliente usa ao reconectar
+        if (p.away) p.lastSeq = seq;
       } else {
+        // 1 comando por tick em média: mandar comandos a mais não acelera o jogador
+        p.cmdBudget = Math.min(CMD_BURST, p.cmdBudget + 1);
         const q = p.queue;
-        const n = Math.min(q.length, 8);
+        const n = Math.min(q.length, Math.floor(p.cmdBudget));
         for (let i = 0; i < n; i++) this.processCmd(p, q[i]);
+        p.cmdBudget -= n;
         q.splice(0, n);
         if (q.length > 16) q.splice(0, q.length - 4);
       }
@@ -595,15 +636,17 @@ export class Match {
     const poses = new Map<number, HitboxPose>();
     for (const p of this.players.values()) if (p.alive) poses.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, duck: p.duck });
     this.history.push({ tick: this.tickN, poses });
-    if (this.history.length > 40) this.history.shift();
+    if (this.history.length > REWIND_MAX_TICKS + 2) this.history.shift();
   }
 
   /** Lag compensation: poses dos outros jogadores no tick que o atirador estava vendo. */
   private posesFor(shooter: ServerPlayer, rt: number): Map<number, HitboxPose> {
     const cur = new Map<number, HitboxPose>();
     for (const p of this.players.values()) if (p.alive && p.id !== shooter.id) cur.set(p.id, { x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, duck: p.duck });
-    if (shooter.isBot || !rt || this.history.length === 0) return cur;
-    const want = clamp(Math.round(rt), this.tickN - 38, this.tickN);
+    if (shooter.isBot || shooter.away || !rt || this.history.length === 0) return cur;
+    // só volta no tempo o quanto o RTT medido pelo servidor justifica (o rt vem do cliente)
+    const maxBack = Math.min(REWIND_MAX_TICKS, Math.ceil((shooter.ping / 1000) * TICK_RATE) + REWIND_SLACK_TICKS);
+    const want = clamp(Math.round(rt), this.tickN - maxBack, this.tickN);
     const rec = this.history.find((h) => h.tick === want);
     if (!rec) return cur;
     for (const [id, pose] of rec.poses) if (cur.has(id)) cur.set(id, pose);

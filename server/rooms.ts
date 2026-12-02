@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -15,8 +15,17 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LEN = 6;
 const VALID_ROUNDS = new Set([8, 16, 24]);
 
+/** Quanto tempo a vaga de quem caiu fica reservada (um bot joga por ele nesse meio tempo). */
+const RECONNECT_GRACE_MS = 60_000;
+const PING_EVERY_MS = 2000;
+
 interface Client {
   ws: WebSocket;
+  /** segredo para voltar à mesma vaga após uma queda de conexão */
+  token: string;
+  connected: boolean;
+  /** quando caiu (0 = conectado) */
+  awaySince: number;
   memberId: number;
   playerId: number;
   name: string;
@@ -120,7 +129,11 @@ class Room {
     }
   }
 
+  /** Vagas de humanos ocupadas (inclui quem caiu e ainda pode voltar). */
   humans() { return this.clients.length; }
+
+  /** Humanos com conexão ativa agora. */
+  connectedHumans() { return this.clients.reduce((n, c) => n + (c.connected ? 1 : 0), 0); }
 
   totalPlayers() {
     if (this.match) return this.match.players.size;
@@ -133,7 +146,7 @@ class Room {
       name: this.name,
       status: this.status,
       players: this.totalPlayers(),
-      humans: this.humans(),
+      humans: this.connectedHumans(),
       max: this.max(),
       mode: this.cfg.mode,
       map: this.cfg.map,
@@ -169,7 +182,7 @@ class Room {
 
   joinLobby(ws: WebSocket, name: string): Client {
     const memberId = this.nextMemberId++;
-    const c: Client = { ws, memberId, playerId: 0, name, team: 'auto', ready: false, room: this, msgs: 0 };
+    const c: Client = { ws, token: newToken(), connected: true, awaySince: 0, memberId, playerId: 0, name, team: 'auto', ready: false, room: this, msgs: 0 };
     if (this.hostId === 0) {
       this.hostId = memberId;
       c.ready = true;
@@ -195,7 +208,7 @@ class Room {
     }
     const p = m.addPlayer(name, false, team);
     m.balanceBots();
-    const c: Client = { ws, memberId, playerId: p.id, name, team, ready: true, room: this, msgs: 0 };
+    const c: Client = { ws, token: newToken(), connected: true, awaySince: 0, memberId, playerId: p.id, name, team, ready: true, room: this, msgs: 0 };
     if (this.hostId === 0) this.hostId = memberId;
     this.clients.push(c);
     this.emptySince = 0;
@@ -241,7 +254,7 @@ class Room {
     this.timer = setInterval(() => this.loop(), 4);
 
     for (const c of this.clients) {
-      send(c.ws, { t: 'started', id: c.playerId, code: this.code, room: this.name, mode: this.cfg.mode, map: this.cfg.map });
+      send(c.ws, { t: 'started', id: c.playerId, code: this.code, room: this.name, mode: this.cfg.mode, map: this.cfg.map, token: c.token });
       send(c.ws, { t: 'snap', s: this.match.snapshotFor(c.playerId) });
     }
     return null;
@@ -257,7 +270,47 @@ class Room {
     return true;
   }
 
+  /**
+   * Volta para a vaga de quem caiu (ou assume a conexão, se a antiga ainda estiver aberta).
+   * Retorna null se o token não pertence a esta sala.
+   */
+  reclaim(ws: WebSocket, token: string): Client | null {
+    if (this.status !== 'playing' || !this.match || !token) return null;
+    const c = this.clients.find((x) => x.token === token);
+    if (!c || !this.match.players.has(c.playerId)) return null;
+    const old = c.ws;
+    c.ws = ws;
+    c.connected = true;
+    c.awaySince = 0;
+    c.msgs = 0;
+    this.emptySince = 0;
+    if (old !== ws && old.readyState === WebSocket.OPEN) old.close(4000, 'Sessão aberta em outro lugar');
+    this.match.setAway(c.playerId, false);
+    return c;
+  }
+
   leave(c: Client) {
+    const idx = this.clients.indexOf(c);
+    if (idx === -1) return;
+    // durante a partida a vaga fica reservada: um bot joga até a pessoa voltar
+    if (this.status === 'playing' && this.match && c.playerId && this.match.players.has(c.playerId)) {
+      c.connected = false;
+      c.awaySince = Date.now();
+      this.match.setAway(c.playerId, true);
+      if (this.connectedHumans() === 0) this.emptySince = Date.now();
+      return;
+    }
+    this.removeClient(c);
+  }
+
+  /** Libera as vagas de quem não voltou dentro do prazo. */
+  expireAway(now: number) {
+    for (const c of [...this.clients]) {
+      if (!c.connected && c.awaySince && now - c.awaySince > RECONNECT_GRACE_MS) this.removeClient(c);
+    }
+  }
+
+  private removeClient(c: Client) {
     const idx = this.clients.indexOf(c);
     if (idx === -1) return;
     this.clients.splice(idx, 1);
@@ -269,8 +322,8 @@ class Room {
       this.hostId = this.clients[0]?.memberId ?? 0;
       if (this.clients[0] && this.status === 'lobby') this.clients[0].ready = true;
     }
-    if (this.clients.length === 0) {
-      this.emptySince = Date.now();
+    if (this.connectedHumans() === 0) {
+      this.emptySince ||= Date.now();
     } else if (this.status === 'lobby') {
       this.broadcastSquad();
     }
@@ -308,11 +361,15 @@ function deleteRoom(room: Room) {
 setInterval(() => {
   const now = Date.now();
   for (const r of [...roomsByCode.values()]) {
-    if (r.clients.length === 0 && r.emptySince && now - r.emptySince > 30_000) {
+    r.expireAway(now);
+    // a sala vazia espera o prazo de reconexão antes de sumir
+    if (r.connectedHumans() === 0 && r.emptySince && now - r.emptySince > RECONNECT_GRACE_MS) {
       deleteRoom(r);
     }
   }
 }, 5000).unref?.();
+
+function newToken() { return randomBytes(16).toString('base64url'); }
 
 function send(ws: WebSocket, m: ServerMsg) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
@@ -322,7 +379,12 @@ const validItems = new Set<string>(SHOP.map((s) => s.id));
 
 /** Acopla o servidor de jogo (WebSocket em /ws) a um servidor HTTP existente. */
 export function attachGameServer(http: Server) {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024,
+    // snapshots em JSON se repetem muito de um para o outro; compressão com contexto corta a banda bastante
+    perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 3 }, concurrencyLimit: 16 },
+  });
   http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = req.url ?? '';
     if (!url.startsWith('/ws')) return;
@@ -332,6 +394,22 @@ export function attachGameServer(http: Server) {
   wss.on('connection', (ws: WebSocket) => {
     let client: Client | null = null;
     const rate = setInterval(() => { if (client) client.msgs = 0; }, 1000);
+
+    // RTT medido pelo próprio servidor: o navegador responde frames de ping automaticamente
+    let pingSentAt = 0;
+    let rtt = 0;
+    const sendPing = () => { if (ws.readyState === WebSocket.OPEN) { pingSentAt = performance.now(); ws.ping(); } };
+    const pinger = setInterval(sendPing, PING_EVERY_MS);
+    sendPing();
+    ws.on('pong', () => {
+      if (!pingSentAt) return;
+      const sample = performance.now() - pingSentAt;
+      pingSentAt = 0;
+      // sobe rápido e desce devagar, para não cortar a lag compensation de quem oscila
+      rtt = !rtt ? sample : sample > rtt ? rtt * 0.5 + sample * 0.5 : rtt * 0.8 + sample * 0.2;
+      const p = client?.room.match && client.playerId ? client.room.match.players.get(client.playerId) : undefined;
+      if (p) p.ping = Math.max(0, Math.min(999, Math.round(rtt)));
+    });
 
     ws.on('message', (raw) => {
       let msg: ClientMsg;
@@ -366,13 +444,23 @@ export function attachGameServer(http: Server) {
           if (!code) { send(ws, { t: 'error', msg: 'Informe um código de squad válido.' }); return; }
           const room = roomsByCode.get(code);
           if (!room) { send(ws, { t: 'error', msg: `Squad "${code}" não encontrado.` }); return; }
+          if (msg.token) {
+            const back = room.reclaim(ws, String(msg.token));
+            if (back) {
+              client = back;
+              send(ws, { t: 'started', id: back.playerId, code: room.code, room: room.name, mode: room.cfg.mode, map: room.cfg.map, token: back.token });
+              send(ws, { t: 'snap', s: room.match!.snapshotFor(back.playerId) });
+              break;
+            }
+          }
+          if (msg.rejoin) { send(ws, { t: 'error', msg: 'A partida terminou ou sua vaga expirou.' }); return; }
           if (room.humans() >= room.max()) { send(ws, { t: 'error', msg: `Squad cheio (máximo ${room.max()} jogadores).` }); return; }
           const pname = sanitizeName(msg.name);
           if (room.status === 'lobby') {
             client = room.joinLobby(ws, pname);
           } else {
             client = room.joinPlaying(ws, pname);
-            send(ws, { t: 'started', id: client.playerId, code: room.code, room: room.name, mode: room.cfg.mode, map: room.cfg.map });
+            send(ws, { t: 'started', id: client.playerId, code: room.code, room: room.name, mode: room.cfg.mode, map: room.cfg.map, token: client.token });
             if (room.match) send(ws, { t: 'snap', s: room.match.snapshotFor(client.playerId) });
           }
           break;
@@ -446,7 +534,7 @@ export function attachGameServer(http: Server) {
           if (room.humans() >= room.max()) { send(ws, { t: 'error', msg: 'Sala cheia' }); return; }
           const pname = sanitizeName(msg.name);
           client = room.joinPlaying(ws, pname, msg.team);
-          send(ws, { t: 'welcome', id: client.playerId, room: room.name, code: room.code, mode: room.cfg.mode, map: room.cfg.map });
+          send(ws, { t: 'welcome', id: client.playerId, room: room.name, code: room.code, mode: room.cfg.mode, map: room.cfg.map, token: client.token });
           break;
         }
 
@@ -481,9 +569,8 @@ export function attachGameServer(http: Server) {
         }
 
         case 'ping': {
+          // o ping do placar e da lag compensation é medido pelo servidor (ws.ping abaixo), não informado pelo cliente
           send(ws, { t: 'pong', ts: msg.ts });
-          const p = client?.room.match && client.playerId ? client.room.match.players.get(client.playerId) : undefined;
-          if (p && typeof msg.rtt === 'number') p.ping = Math.max(0, Math.min(999, Math.round(msg.rtt)));
           break;
         }
 
@@ -493,7 +580,9 @@ export function attachGameServer(http: Server) {
 
     ws.on('close', () => {
       clearInterval(rate);
-      if (client) client.room.leave(client);
+      clearInterval(pinger);
+      // só sai da vaga se esta conexão ainda for a dele (ao reconectar, a antiga fecha depois)
+      if (client && client.ws === ws) client.room.leave(client);
       client = null;
     });
     ws.on('error', () => ws.close());
