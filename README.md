@@ -77,12 +77,18 @@ Escolha na tela **Jogar**. Um squad novo começa com o modo e o mapa escolhidos 
 
 | Modo | Regras |
 |---|---|
-| Competitivo | 5v5, economia, MR12 (vence quem fizer 13), C4 |
-| Casual | Colete, capacete e kit grátis, 45 s de compra, 15 rounds |
-| Wingman | 2v2, só o bombsite A, 16 rounds (vence quem fizer 9) |
-| Mata-mata | Todos contra todos, 10 min, renascimento em 2 s, armas grátis por 15 s após nascer |
-| Corrida Armamentista | Cada abate troca a arma pela próxima (16 níveis); vence quem matar com a faca |
-| Retomada | A C4 já começa plantada; 4 CT contra 3 TR com equipamento sorteado |
+| Competitivo | 5v5, economia, MR12 (vence quem fizer 13), C4. Em 12–12, prorrogação MR3 com $12.500 até alguém vencer |
+| Casual | Colete, capacete e kit grátis, 45 s de compra, abates pagam metade, 15 rounds |
+| Wingman | 2v2, só o bombsite A, vence quem fizer 9; em 8–8, prorrogação em blocos de 2 rounds |
+| Mata-mata | Todos contra todos, 10 min. Você escolhe as armas na loja (B) e elas voltam a cada renascimento; a troca vale na hora até o 1º tiro (10 s). "Armas aleatórias" é opcional e vem desligada. Placar por pontos (armas mais fracas e headshot valem mais); a cada 90 s uma arma bônus vale +50% por 30 s |
+| Corrida Armamentista | 2 abates por nível (16 níveis); facada rebaixa a vítima um nível; vence quem matar com a faca no último nível |
+| Retomada | A C4 já começa plantada; 4 CT contra 3 TR. No congelamento cada jogador escolhe 1 de 3 cartas (B): pistolas no 1º round, armas leves no 2º e 3º, rifles a partir do 4º; no máximo uma AWP por time |
+
+Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.
+
+### Skins
+
+Ao fim de cada partida você ganha pontos: 20 por jogar, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata e na Corrida (exige pelo menos 1 abate). Contra bots rende 70%. Com os pontos, compre acabamentos na tela **Skins** e equipe por arma. Skins são só visuais e os outros jogadores veem a skin da arma que você está segurando.
 
 A navegação dos bots é gerada automaticamente a partir da geometria de cada mapa (`src/shared/navgen.ts`), então um mapa novo precisa só da especificação em `src/shared/maps.ts`.
 
@@ -127,4 +133,6 @@ server/       WebSocket (ws): squads com código, salas públicas, loop de 64 ti
 - O alvo de 60 FPS **não foi medido em celular real**. Os testes automatizados rodaram com renderização por software. O jogo baixa o DPR sozinho quando o frame passa de ~19 ms.
 - O protocolo de rede usa JSON comprimido. A compressão custa cerca de 2% de um núcleo do servidor por sala cheia.
 - O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor. Não há detecção de aimbot ou wallhack. A lag compensation depende do ping medido, e um cliente modificado que atrase de propósito as respostas de ping ainda pode ganhar até ~600 ms de volta no tempo.
+- Pontos e skins ficam no `localStorage` do navegador: não há conta, então trocar de navegador perde tudo e quem editar o armazenamento local consegue se dar pontos. O servidor só valida que a skin existe; ele não sabe se você a comprou.
+- Fogo amigo continua desligado em todos os modos (os bots não checam se há aliado na linha de tiro).
 - Enquanto o jogador está desconectado, o bot que assume o personagem também compra com o dinheiro dele.
