@@ -82,6 +82,8 @@ export interface ServerPlayer extends PlayerState {
   commAt: number;
   /** segundos vivo, no round valendo, sem mexer em nada (AFK) */
   idleT: number;
+  /** segurando E para pegar um refém (s) */
+  hostT: number;
   afkWarned: boolean;
 }
 
@@ -91,6 +93,7 @@ const DM_BUY_WINDOW = 10;
 const DM_BONUS_EVERY = 90;
 const DM_BONUS_LEN = 30;
 /** AFK: aviso e remoção (segundos parado, vivo, com o round valendo). */
+const HOSTAGE_RANGE = 1.8, HOSTAGE_PICK = 2.5, HOSTAGE_PICK_KIT = 1, HOSTAGE_RESCUE_REWARD = 1000;
 const AFK_WARN = 70;
 const AFK_KICK = 100;
 /** Duração da pausa tática. */
@@ -161,6 +164,7 @@ export class Match {
   items: Item[] = [];
   noises: Noise[] = [];
   plan: { site: 'A' | 'B' } = { site: 'A' };
+  hostages: { pos: V3; carrier: number; rescued: boolean }[] = [];
   private nextId = 1;
   private nextEnt = 1;
   private history: { tick: number; poses: Map<number, HitboxPose> }[] = [];
@@ -211,7 +215,7 @@ export class Match {
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
       spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
       dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {},
-      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false,
+      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false, hostT: 0,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
@@ -501,6 +505,90 @@ export class Match {
     return null;
   }
 
+  // ------------------------------------------------------------ reféns (Resgate)
+  /** Um refém em cada bombsite ativo, no primeiro ponto de plant (sempre no chão da nav). */
+  private setupHostages() {
+    this.hostages = [];
+    for (const p of this.players.values()) { p.carry = false; p.hostT = 0; }
+    if (!this.mode.hostage) return;
+    for (const n of this.hostageSpots()) this.hostages.push({ pos: { ...n }, carrier: 0, rescued: false });
+  }
+
+  /**
+   * Onde ficam os reféns: no território TR, a 40% do caminho entre a base TR e cada bombsite.
+   * (Os bombsites ficam perto da base CT; refém lá seria resgatado em segundos.)
+   */
+  private hostageSpotsCache: V3[] | null = null;
+  hostageSpots(): V3[] {
+    if (this.hostageSpotsCache) return this.hostageSpotsCache;
+    const nodes = this.map.nav.nodes;
+    const t = rectCenter(this.map.spawnZones.T), c = rectCenter(this.map.spawnZones.CT);
+    const frac = (n: V3) => { const dT = Math.hypot(n.x - t.x, n.z - t.z), dC = Math.hypot(n.x - c.x, n.z - c.z); return dT / (dT + dC); };
+    const out: V3[] = [];
+    for (const s of this.mode.sites) {
+      const site = this.map.siteCenters[s];
+      let best: V3 | null = null, bd = Infinity;
+      for (const lo of [0.3, 0.22, 0.15]) {
+        for (const n of nodes) {
+          const f = frac(n);
+          if (f < lo || f > 0.42 || n.y > 0.5) continue;
+          if (out.some((o) => Math.hypot(o.x - n.x, o.z - n.z) < 14)) continue;
+          const d = Math.hypot(n.x - site.x, n.z - site.z);
+          if (d < bd) { bd = d; best = n; }
+        }
+        if (best) break;
+      }
+      const pick = best ?? nodes[this.map.plantNodes[s][0]] ?? site;
+      out.push({ x: pick.x, y: pick.y, z: pick.z });
+    }
+    return (this.hostageSpotsCache = out);
+  }
+
+  /** Refém livre ao alcance do jogador (índice) ou -1. */
+  hostageNear(p: ServerPlayer, range = HOSTAGE_RANGE) {
+    return this.hostages.findIndex((h) => !h.rescued && !h.carrier && Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) < range && Math.abs(h.pos.y - p.pos.y) < 1.5);
+  }
+
+  /** CT segura E perto de um refém livre: fica parado e o pega depois de 2,5 s (1 s com kit). */
+  private hostageInteraction(p: ServerPlayer, cmd: Cmd) {
+    if (this.phase !== 'live' || p.team !== 'CT' || p.carry) { if (p.hostT) { p.hostT = 0; p.busy = false; } return; }
+    const i = cmd.btn & BTN_USE ? this.hostageNear(p) : -1;
+    if (i < 0) { if (p.hostT) { p.hostT = 0; p.busy = false; } return; }
+    if (p.hostT === 0) this.broadcast({ e: 'hostage', a: 'start', id: p.id, h: i });
+    p.hostT += DT; p.busy = true;
+    if (p.hostT >= (p.kit ? HOSTAGE_PICK_KIT : HOSTAGE_PICK)) {
+      this.hostages[i].carrier = p.id; p.carry = true; p.hostT = 0; p.busy = false;
+      this.broadcast({ e: 'hostage', a: 'pick', id: p.id, h: i });
+      this.broadcast({ e: 'msg', text: `${p.name} pegou um refém` });
+    }
+  }
+
+  /** Move os reféns carregados; resgate na base CT termina o round. Retorna true se o round acabou. */
+  private stepHostages(): boolean {
+    for (let i = 0; i < this.hostages.length; i++) {
+      const h = this.hostages[i];
+      if (!h.carrier || h.rescued) continue;
+      const c = this.players.get(h.carrier);
+      if (!c || !c.alive || c.team !== 'CT') {
+        if (c) c.carry = false;
+        h.carrier = 0;
+        h.pos.y = Math.max(0, this.world.groundHeight(h.pos.x, h.pos.z, h.pos.y + 1));
+        this.broadcast({ e: 'hostage', a: 'drop', id: c?.id ?? 0, h: i });
+        continue;
+      }
+      h.pos = { x: c.pos.x, y: c.pos.y, z: c.pos.z };
+      if (inRect(this.map.spawnZones.CT, c.pos.x, c.pos.z) || inRect(this.map.buyZones.CT, c.pos.x, c.pos.z)) {
+        h.rescued = true; h.carrier = 0; c.carry = false;
+        this.objectiveBy = c.id;
+        if (this.mode.buy === 'econ') this.addMoney(c, HOSTAGE_RESCUE_REWARD, 'Resgate de refém');
+        this.broadcast({ e: 'hostage', a: 'rescue', id: c.id, h: i });
+        this.endRound('CT', 'rescue');
+        return true;
+      }
+    }
+    return false;
+  }
+
   // ------------------------------------------------------------ portas e vidros
   private setDoor(i: number, open: boolean) {
     const d = this.map.doors[i];
@@ -659,6 +747,7 @@ export class Match {
       this.spawn(p);
       if (this.mode.retake) { this.dealCards(p); p.kit = p.team === 'CT' && ctKits++ % 2 === 0; } // metade dos CT com kit
     }
+    this.setupHostages();
     const ts = this.teamPlayers('T');
     if (this.mode.bomb && !this.mode.retake && ts.length) {
       const c = ts[Math.floor(Math.random() * ts.length)];
@@ -674,7 +763,7 @@ export class Match {
     this.broadcast({ e: 'roundStart', round: this.round });
   }
 
-  private endRound(win: Team, reason: 'elim' | 'bomb' | 'defuse' | 'time') {
+  private endRound(win: Team, reason: 'elim' | 'bomb' | 'defuse' | 'time' | 'rescue') {
     if (this.phase !== 'live') return;
     this.phase = 'post';
     this.phaseLeft = POST_ROUND_TIME;
@@ -690,7 +779,8 @@ export class Match {
       if (p.team === win) this.addMoney(p, winReward, 'Vitória no round');
       else {
         let amt = lossReward;
-        if (reason === 'time' && p.team === 'T' && p.alive) amt = 0;
+        // quem perdeu no tempo sem cumprir o objetivo e sobreviveu não ganha bônus
+        if (reason === 'time' && p.team === (this.mode.hostage ? 'CT' : 'T') && p.alive) amt = 0;
         if (p.team === 'T' && planted) amt += PLANT_BONUS_TEAM;
         this.addMoney(p, amt, 'Bônus de derrota');
       }
@@ -707,8 +797,8 @@ export class Match {
     let mvp: ServerPlayer | undefined;
     let why = '';
     const obj = this.players.get(this.objectiveBy);
-    if ((reason === 'bomb' || reason === 'defuse') && obj && obj.team === win) {
-      mvp = obj; why = reason === 'bomb' ? 'plantou a bomba' : 'desarmou a bomba';
+    if ((reason === 'bomb' || reason === 'defuse' || reason === 'rescue') && obj && obj.team === win) {
+      mvp = obj; why = reason === 'bomb' ? 'plantou a bomba' : reason === 'defuse' ? 'desarmou a bomba' : 'resgatou um refém';
     } else {
       const dmgOf = (p: ServerPlayer) => { let s = 0; for (const [k, v] of this.roundDmg) if (k.startsWith(`${p.id}:`)) s += v.d; return s; };
       const cand = this.teamPlayers(win).filter((p) => p.roundKills > 0).sort((a, b) => b.roundKills - a.roundKills || dmgOf(b) - dmgOf(a));
@@ -973,8 +1063,9 @@ export class Match {
     } else {
       if (aT === 0 && nT > 0) { this.endRound('CT', 'elim'); return; }
       if (aCT === 0 && nCT > 0) { this.endRound('T', 'elim'); return; }
+      if (this.mode.hostage && this.stepHostages()) return;
       this.phaseLeft -= DT;
-      if (this.phaseLeft <= 0) this.endRound('CT', 'time');
+      if (this.phaseLeft <= 0) this.endRound(this.mode.hostage ? 'T' : 'CT', 'time');
     }
   }
 
@@ -986,6 +1077,7 @@ export class Match {
     if (!p.alive) { p.yaw = cmd.yaw; p.pitch = cmd.pitch; p.prevBtn = cmd.btn; return; }
     if (pressed & BTN_USE) this.useDoor(p, cmd);
     this.bombInteraction(p, cmd);
+    if (this.mode.hostage) this.hostageInteraction(p, cmd);
     stepPlayer(p, cmd, this.world, (i) => this.handleIntent(p, i, cmd));
     if ((pressed & BTN_DROP) && this.phase !== 'over') this.dropCurrent(p);
     this.pickups(p, !!(pressed & BTN_USE));
@@ -1535,7 +1627,7 @@ export class Match {
       team: me ? me.team : null,
       me: me ? {
         st: extractPlayerState(me), money: me.money, hp: me.hp, armor: Math.round(me.armor), helmet: me.helmet, kit: me.kit,
-        plantP: me.plantT / PLANT_TIME, defuseP: me.defuseT / (me.kit ? DEFUSE_TIME_KIT : DEFUSE_TIME), canBuy: this.canBuy(me),
+        plantP: me.plantT / PLANT_TIME, hostP: me.hostT / (me.kit ? HOSTAGE_PICK_KIT : HOSTAGE_PICK), defuseP: me.defuseT / (me.kit ? DEFUSE_TIME_KIT : DEFUSE_TIME), canBuy: this.canBuy(me),
         flashEnd: Math.max(0, me.flashEnd - this.time),
         lvl: me.level, lk: me.lvlKills, respawnIn: !me.alive && me.respawnAt > 0 ? r2(Math.max(0, me.respawnAt - this.time)) : -1,
         cards: this.mode.retake && this.phase === 'freeze' ? me.cardOffer.map((c) => c.name) : [], card: me.card, dmRnd: me.dmRandom,
@@ -1549,6 +1641,7 @@ export class Match {
       sm: this.smokes.map((s) => ({ id: s.id, x: r2(s.pos.x), y: r2(s.pos.y), z: r2(s.pos.z), age: r2(s.age), life: s.life, cl: r2(s.clear) })),
       fi: this.fires.map((f) => ({ id: f.id, x: r2(f.pos.x), y: r2(f.pos.y), z: r2(f.pos.z), r: f.r, age: r2(f.age), life: f.life })),
       it: this.items.map((i) => ({ id: i.id, w: i.w, x: r2(i.pos.x), y: r2(i.pos.y), z: r2(i.pos.z), yw: r2(i.yaw) })),
+      hos: this.hostages.map((h) => ({ x: r2(h.pos.x), y: r2(h.pos.y), z: r2(h.pos.z), c: h.carrier, r: h.rescued })),
       dyn: {
         d: this.map.doors.flatMap((d, i) => (this.world.off.has(d.box) ? [i] : [])),
         g: this.map.glass.flatMap((g, i) => (this.world.off.has(g) ? [i] : [])),

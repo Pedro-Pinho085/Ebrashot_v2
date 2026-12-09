@@ -37,7 +37,7 @@ export type VoteKind = 'kick' | 'timeout' | 'surrender';
 /** Um round já jogado: lado vencedor e motivo. */
 export interface RoundHist { w: Team; r: 'elim' | 'bomb' | 'defuse' | 'time' | 'rescue' | 'surrender' }
 
-export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number;
+export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; /** progresso pegando refém */ hostP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number;
   /** abates no nível atual (Corrida Armamentista) */
   lk: number;
   /** Retomada: cartas oferecidas (só no congelamento) e a escolhida */
@@ -46,6 +46,7 @@ export interface MePriv { st: PlayerState; money: number; hp: number; armor: num
   dmRnd: boolean; bonus: WeaponId | ''; buyNow: boolean;
 }
 
+export interface HostageNet { x: number; y: number; z: number; c: number; r: boolean }
 export interface GrenadeNet { id: number; g: GrenadeId; x: number; y: number; z: number }
 export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number; /** buraco aberto por HE (0..1) */ cl: number }
 export interface FireNet { id: number; x: number; y: number; z: number; r: number; age: number; life: number }
@@ -108,6 +109,8 @@ export type GameEvent =
   | { e: 'leave'; id: number; name: string }
   /** porta aberta/fechada (som) e vidro quebrado (som + cacos) */
   | { e: 'door'; i: number; open: boolean }
+  /** refém: CT começou a pegar, pegou, largou (carregador morreu) ou resgatou */
+  | { e: 'hostage'; a: 'start' | 'pick' | 'drop' | 'rescue'; id: number; h: number }
   | { e: 'glass'; i: number; p: V3 };
 
 export interface Snapshot {
@@ -125,6 +128,8 @@ export interface Snapshot {
   round: RoundNet;
   /** portas abertas e vidros quebrados (índices em MapData.doors / MapData.glass) */
   dyn: { d: number[]; g: number[] };
+  /** reféns (Resgate): posição, quem carrega (0 = ninguém) e se já foi resgatado */
+  hos: HostageNet[];
   ev: GameEvent[];
 }
 

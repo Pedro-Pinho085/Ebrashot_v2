@@ -437,10 +437,12 @@ export function poseCharacter(c: CharacterModel, style: HoldStyle) {
 const TEAM_COL = {
   T: { shirt: 0x7b5a36, vest: 0x5d4a30, pants: 0x5a4c38, head: 0x2b2826, accent: 0xa0382a, boot: 0x2a2018 },
   CT: { shirt: 0x2f3e57, vest: 0x3c4a3a, pants: 0x3a4352, head: 0x2e3a2c, accent: 0x3060c0, boot: 0x1c1f24 },
+  /** refém: civil de camisa clara e calça jeans */
+  H: { shirt: 0xd8d2c4, vest: 0xc9c2b2, pants: 0x3d5878, head: 0x3a2a1e, accent: 0xe8e2d4, boot: 0x3a2a22 },
 };
 const SKIN = 0xc79a72;
 
-export function buildCharacter(team: Team): CharacterModel {
+export function buildCharacter(team: Team | 'H'): CharacterModel {
   const col = TEAM_COL[team];
   const root = new THREE.Group();
   const hips = new THREE.Group(); hips.position.y = 0.92; root.add(hips);
@@ -477,7 +479,9 @@ export function buildCharacter(team: Team): CharacterModel {
   const head = new THREE.Group(); head.position.y = 0.78; upper.add(head);
   const hb = new GeoBuilder();
   hb.box(0.24, 0.27, 0.26, SKIN, [0, 0, 0]);
-  if (team === 'CT') {
+  if (team === 'H') {
+    hb.box(0.25, 0.08, 0.27, col.head, [0, 0.13, 0.01]); // cabelo
+  } else if (team === 'CT') {
     hb.box(0.28, 0.13, 0.3, col.head, [0, 0.11, 0.01]);
     hb.box(0.2, 0.05, 0.04, 0x111418, [0, 0.03, -0.13]);
   } else {
@@ -491,7 +495,7 @@ export function buildCharacter(team: Team): CharacterModel {
   upper.add(weaponHolder);
   return {
     root, upper, legL: L.leg, legR: Rr.leg, shinL: L.shin, shinR: Rr.shin, head, weaponHolder,
-    weaponId: '', weapon: null, team, phase: Math.random() * 6, deadT: 0, tag: null, arms, poseKey: '',
+    weaponId: '', weapon: null, team: team === 'H' ? 'T' : team, phase: Math.random() * 6, deadT: 0, tag: null, arms, poseKey: '',
   };
 }
 

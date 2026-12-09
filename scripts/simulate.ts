@@ -35,7 +35,7 @@ if (a[0] === 'all') {
   let bad = 0;
   for (const mode of MODE_LIST.filter((m) => !MODES[m].practice)) for (const { id } of MAP_LIST) {
     const r = run(mode, id, mode === 'competitive' ? 6 : 6, 2, false);
-    const ok = r.done && r.kills > 0 && (!['competitive', 'casual'].includes(mode) || r.plants > 0) && (mode !== 'retakes' || Object.keys(r.reasons).length > 0);
+    const ok = r.done && r.kills > 0 && (!['competitive', 'casual'].includes(mode) || r.plants > 0) && (mode !== 'retakes' || Object.keys(r.reasons).length > 0) && (mode !== 'hostage' || (!r.reasons.bomb && !r.reasons.defuse && r.plants === 0));
     if (!ok) bad++;
     console.log(`${ok ? 'ok ' : 'ERR'} ${mode.padEnd(11)} ${id.padEnd(7)} jogadores=${r.players} fim=${r.done} venc=${r.win}${r.best ? '/' + r.best : ''} kills=${r.kills} hs=${r.hs} plant=${r.plants} defuse=${r.defuses} nades=${r.nades} motivos=${JSON.stringify(r.reasons)}${mode === 'armsrace' ? ' nivelMax=' + (r.lvl + 1) : ''} ${r.gameS}s/${r.ms}ms`);
   }

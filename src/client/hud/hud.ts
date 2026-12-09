@@ -30,7 +30,7 @@ const fmtTime = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${
 
 export interface HudState {
   hp: number; armor: number; helmet: boolean; money: number; weaponName: string; mag: number; res: number; showAmmo: boolean;
-  inacc: number; scoped: boolean; alive: boolean; plantP: number; defuseP: number; canBuy: boolean; hint: string; spectating: string;
+  inacc: number; scoped: boolean; alive: boolean; plantP: number; defuseP: number; hostP: number; canBuy: boolean; hint: string; spectating: string;
   fps: number; ping: number; kit: boolean; c4: boolean;
   /** abertura dinâmica da mira (px CSS), deslocamento do recoil (px CSS), gap da arma (px CSS) e se está assistindo alguém */
   /** mostra vida/colete/arma (vivo ou assistindo alguém) */
@@ -284,10 +284,10 @@ export class Hud {
     if (showCross) this.drawCross(s);
     this.toggle('.scope-overlay', 'on', s.scoped);
     // progresso plant/defuse
-    const p = Math.max(s.plantP, s.defuseP);
+    const p = Math.max(s.plantP, s.defuseP, s.hostP);
     this.toggle('.progress', 'on', p > 0);
     if (p > 0) {
-      this.set('.plabel', s.plantP > 0 ? 'Plantando a C4...' : 'Desarmando...');
+      this.set('.plabel', s.plantP > 0 ? 'Plantando a C4...' : s.hostP > 0 ? 'Pegando o refém...' : 'Desarmando...');
       ($('.pfill', this.root) as HTMLElement).style.width = `${Math.min(100, p * 100)}%`;
     }
     if (snap) {

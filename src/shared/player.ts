@@ -63,6 +63,8 @@ export interface PlayerState {
   ladder: boolean;
   /** tempo sem poder agarrar a escada depois de pular dela */
   ladderT?: number;
+  /** carregando um refém (mais lento) */
+  carry?: boolean;
 }
 
 export interface Cmd {
@@ -100,7 +102,7 @@ export function createPlayerState(id: number): PlayerState {
     inv: { primary: null, secondary: null, nades: emptyNades(), c4: false, zeus: 0 },
     deployT: 0, nextFireT: 0, reloadT: 0, throwT: 0, throwStrength: 1, scope: 0, rescope: 0,
     recoilIdx: 0, shotInacc: 0, sinceShot: 10, shots: 0, prevBtn: 0, frozen: false, busy: false, alive: true,
-    tag: 0, burst: 0, noclip: false, ladder: false,
+    tag: 0, burst: 0, noclip: false, ladder: false, ladderT: 0, infAmmo: false, carry: false,
   };
 }
 
@@ -189,8 +191,12 @@ export function maxSpeedFor(p: PlayerState, walk: boolean): number {
   else if (walk) s *= WALK_MULT;
   // tagging: quem leva tiro fica mais lento por um instante
   if (p.tag > 0) s *= 1 - TAG_SLOW * Math.min(1, p.tag / TAG_TIME);
+  if (p.carry) s *= HOSTAGE_CARRY_MULT;
   return s;
 }
+
+/** Quem carrega refém anda a 80% da velocidade. */
+export const HOSTAGE_CARRY_MULT = 0.8;
 
 /** Tagging: duração e quanto a velocidade máxima cai logo depois de levar um tiro. */
 export const TAG_TIME = 0.45;

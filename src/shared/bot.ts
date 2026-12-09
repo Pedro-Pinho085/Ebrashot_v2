@@ -3,7 +3,7 @@ import type { Match, ServerPlayer } from './match';
 import { type V3, DEG, anglesFromDir, angleDiff, clamp, dirFromAngles } from './math';
 import { type Cmd, eyeHeight, eyePos, slotState } from './player';
 import { type GrenadeId, type WeaponId, GRENADES, WEAPONS, patternAt } from './weapons';
-import { inRect } from './map';
+import { inRect, rectCenter } from './map';
 
 interface DiffParams { reaction: number; turn: number; err: number; head: number; comp: number; fovCos: number; burst: number }
 const DIFFS: DiffParams[] = [
@@ -61,7 +61,7 @@ export class BotBrain {
     this.startDelay = Math.random() * 2.5;
     this.holdIdx = Math.floor(Math.random() * 4);
     const sites = m.mode.sites;
-    this.roleSite = me.team === 'CT' ? sites[ctIndex % sites.length] : m.plan.site;
+    this.roleSite = me.team === 'CT' ? sites[ctIndex % sites.length] : m.mode.hostage ? sites[me.id % sites.length] : m.plan.site;
     this.ox = (Math.random() - 0.5) * 1.0; this.oz = (Math.random() - 0.5) * 1.0;
   }
 
@@ -251,6 +251,8 @@ export class BotBrain {
     if (fire) cmd.btn |= BTN_FIRE;
     if (alt) cmd.btn |= BTN_ALT;
     if (crouch) cmd.btn |= BTN_CROUCH;
+    // Resgate: CT parado ao lado de um refém livre segura E (larga se aparecer inimigo)
+    if (m.mode.hostage && me.team === 'CT' && !me.carry && !this.target && m.phase === 'live' && m.hostageNear(me, 1.6) >= 0) use = true;
     if (use) cmd.btn |= BTN_USE;
     if (jump) cmd.btn |= BTN_JUMP;
     if (walk) cmd.btn |= BTN_WALK;
@@ -323,6 +325,7 @@ export class BotBrain {
       if (this.roamNode < 0 || this.roamNode >= nodes.length) this.roamNode = Math.floor(Math.random() * nodes.length);
       return { kind: 'node', node: this.roamNode };
     }
+    if (m.mode.hostage) return this.hostageGoal(m, me);
     const bomb = m.bomb;
     if (me.team === 'T') {
       if (bomb.st === 'planted') {
@@ -355,6 +358,31 @@ export class BotBrain {
     // após 50s sem contato, rotaciona aleatoriamente
     if (m.roundElapsed > 50 && now - this.lastSeenTime > 20 && Math.random() < 0.0015) this.roleSite = this.roleSite === 'A' ? 'B' : 'A';
     return { kind: 'node', node: nodes[(this.holdIdx + me.id) % nodes.length] };
+  }
+
+  /** Resgate: TR guarda o refém do seu bombsite (e caça quem carrega); CT busca o refém e volta para a base. */
+  private hostageGoal(m: Match, me: ServerPlayer): Goal {
+    const map = m.map;
+    const carried = m.hostages.find((h) => h.carrier);
+    const carrier = carried ? m.players.get(carried.carrier) : undefined;
+    if (me.team === 'T') {
+      if (carrier) return { kind: 'pos', pos: carrier.pos, node: m.nav.nearest(carrier.pos) };
+      // guarda o refém do seu lado, espalhado em volta dele
+      const h = m.hostages[Math.max(0, m.mode.sites.indexOf(this.roleSite))] ?? m.hostages[0];
+      if (!h) return { kind: 'none' };
+      const ang = (me.id * 2.4 + this.holdIdx) % (Math.PI * 2), r = 3 + (me.id % 3) * 2;
+      const g = { x: h.pos.x + Math.cos(ang) * r, y: h.pos.y, z: h.pos.z + Math.sin(ang) * r };
+      return { kind: 'pos', pos: g, node: m.nav.nearest(g, false) };
+    }
+    if (me.carry) {
+      const home = rectCenter(map.spawnZones.CT);
+      return { kind: 'pos', pos: home, node: m.nav.nearest(home) };
+    }
+    const free = m.hostages.map((h, i) => ({ h, i })).filter((x) => !x.h.rescued && !x.h.carrier);
+    if (!free.length) return carrier ? { kind: 'pos', pos: carrier.pos, node: m.nav.nearest(carrier.pos) } : { kind: 'none' };
+    const want = m.mode.sites.indexOf(this.roleSite);
+    const pick = free.find((x) => x.i === want) ?? free[0];
+    return { kind: 'pos', pos: pick.h.pos, node: m.nav.nearest(pick.h.pos) };
   }
 
   private followGoal(m: Match, me: ServerPlayer, goal: Goal): { dir: V3 | null; arrived: boolean } {

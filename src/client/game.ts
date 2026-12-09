@@ -811,7 +811,7 @@ export class Game {
       }
       case 'live': this.hud.banner('VAI! VAI! VAI!', 'go', 1.4); break;
       case 'roundEnd': {
-        const why: Record<string, string> = { elim: 'Time eliminado', bomb: 'A bomba explodiu', defuse: 'Bomba desarmada', time: 'Tempo esgotado' };
+        const why: Record<string, string> = { elim: 'Time eliminado', bomb: 'A bomba explodiu', defuse: 'Bomba desarmada', time: 'Tempo esgotado', rescue: 'Refém resgatado' };
         this.hud.banner(`${e.win === 'T' ? 'TERRORISTAS' : 'CONTRA-TERRORISTAS'} VENCEM<small>${why[e.reason]}</small>`, e.win, 4.5);
         this.audio.jingle(e.win === this.team ? 'win' : 'lose');
         break;
@@ -852,6 +852,10 @@ export class Game {
         break;
       }
       case 'mark': this.addMark(e.id, e.p, e.loc); break;
+      case 'hostage':
+        if (e.a === 'drop') this.hud.toast('O refém caiu: quem carregava morreu');
+        if (e.a === 'pick' && e.id === you) { this.hud.toast('Leve o refém até a base CT'); this.audio.ui('pickup'); }
+        break;
       case 'door': { const d = this.map.doors[e.i]; if (d) this.audio.door(e.open, d.center); break; }
       case 'glass': {
         const g = this.map.glass[e.i];
@@ -875,6 +879,40 @@ export class Game {
       }
       default: break;
     }
+  }
+
+  // ---------------------------------------------------------------- reféns
+  private hostModels: CharacterModel[] = [];
+  private updateHostages() {
+    const hos = this.snap?.hos ?? [];
+    while (this.hostModels.length < hos.length) {
+      const m = buildCharacter('H');
+      m.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+      m.root.rotation.order = 'YXZ';
+      poseCharacter(m, 'aim');
+      // mãos para cima (rendido)
+      m.upper.rotation.x = 0.05;
+      this.scene.add(m.root);
+      this.hostModels.push(m);
+    }
+    this.hostModels.forEach((m, i) => {
+      const h = hos[i];
+      if (!h || h.r) { m.root.visible = false; return; }
+      m.root.visible = true;
+      if (h.c) {
+        if (h.c === this.snap?.you) { m.root.visible = false; return; }
+        // nas costas de quem carrega (posição renderizada do carregador)
+        const cm = this.models.get(h.c);
+        if (cm && cm.root.visible) {
+          const yaw = cm.root.rotation.y;
+          m.root.position.set(cm.root.position.x + Math.sin(yaw) * 0.35, cm.root.position.y + 0.35, cm.root.position.z + Math.cos(yaw) * 0.35);
+          m.root.rotation.set(-1.25, yaw, 0);
+          return;
+        }
+      }
+      m.root.position.set(h.x, h.y, h.z);
+      m.root.rotation.set(0, i * 2.1, 0);
+    });
   }
 
   // ---------------------------------------------------------------- portas e vidros
@@ -1045,6 +1083,8 @@ export class Game {
     for (const m of this.marks.filter((x) => x.until <= now)) this.scene.remove(m.obj);
     this.marks = this.marks.filter((x) => x.until > now);
     this.hud.radarMarks = this.marks.map((m) => ({ ...m.pos, color: m.color }));
+    // reféns no radar (branco; somem quando resgatados)
+    for (const h of this.snap?.hos ?? []) if (!h.r) this.hud.radarMarks.push({ x: h.x, y: h.y, z: h.z, color: '#f4f1e8' });
   }
 
   /** Aliado? (no mata-mata ninguém é aliado) */
@@ -1095,6 +1135,11 @@ export class Game {
         if (me.buyNow && !this.hud.buyOpen) hint = this.mobile ? 'Toque em $ para escolher suas armas' : 'B: escolher armas (trocam na hora até o 1º tiro)';
       }
       if (snap.bomb.st === 'planted' && this.team === 'CT' && Math.hypot(snap.bomb.x - st.pos.x, snap.bomb.z - st.pos.z) < 2.2) hint = this.mobile ? 'Segure USAR para desarmar' : 'Segure E para desarmar';
+      if (this.mode.hostage && snap.round.phase === 'live') {
+        if (st.carry) hint = 'Leve o refém até a base CT (você está mais lento)';
+        else if (this.team === 'CT' && snap.hos.some((h) => !h.r && !h.c && Math.hypot(h.x - st.pos.x, h.z - st.pos.z) < 1.8)) hint = this.mobile ? 'Segure USAR para pegar o refém' : 'Segure E para pegar o refém';
+        else if (this.team === 'T' && snap.hos.some((h) => h.c)) hint = 'Um CT está levando um refém! Intercepte';
+      }
       if (!hint && !this.mobile && this.map.doors.length) {
         const e = { x: st.pos.x, y: st.pos.y + eyeHeight(st.duck), z: st.pos.z }, dir = dirFromAngles(this.input.yaw, this.input.pitch);
         for (const d of this.map.doors) {
@@ -1133,7 +1178,7 @@ export class Game {
       weaponName: specP ? WEAPONS[specP.w].name : def ? def.name + (slot?.alt ? (def.altMode === 'burst' ? ' · rajada' : ' · sem silenciador') : '') : '', mag: slot?.mag ?? 0, res: slot?.res ?? 0, showAmmo: !specP && !!slot,
       panels: alive || !!specP,
       inacc: st ? computeInaccuracy(st) : 0, scoped: alive && !!st && st.scope > 0, alive,
-      plantP: me?.plantP ?? 0, defuseP: me?.defuseP ?? 0, canBuy: !!me?.canBuy, hint, spectating,
+      plantP: me?.plantP ?? 0, defuseP: me?.defuseP ?? 0, hostP: me?.hostP ?? 0, canBuy: !!me?.canBuy, hint, spectating,
       fps: this.settings.showFps ? this.fps : 0, ping: Math.round(this.conn.rtt),
       spreadPx, recoilX, recoilY, weaponGapPx, specActive,
     }, snap);
@@ -1143,6 +1188,7 @@ export class Game {
     this.updateMarks();
     this.updateNadePreview();
     this.updateDynamic(dt);
+    this.updateHostages();
     this.calloutT -= dt;
     if (this.calloutT <= 0) {
       this.calloutT = 0.25;
