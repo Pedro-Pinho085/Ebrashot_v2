@@ -27,7 +27,7 @@ O servidor sobe em `http://localhost:3000` (a porta muda com `PORT=8080 npm star
 3. No lobby do squad, cada jogador escolhe **TR / CT / Auto**, o líder configura **modo**, **mapa**, **bots por time (0 a 5)**, dificuldade, rounds e se a sala é **Privada** ou **Pública**, e clica em **INICIAR PARTIDA**. Amigos também podem entrar no meio da partida com o mesmo código (também exibido no menu `Esc`).
 4. **Entre máquinas na internet:**
    - **Rápido para testar entre amigos:** rode `npm run build && npm start` na sua máquina e exponha a porta 3000 com um túnel HTTPS (ex.: `cloudflared tunnel --url http://localhost:3000`), enviando o link gerado + código do squad.
-   - **Produção / escalar jogadores:** hospede o projeto (build `npm run build`, start `npm start`, porta via `PORT`) em qualquer provedor Node (Render, Fly.io, Railway ou VPS). O jogo conecta automaticamente em `wss://<seu-dominio>/ws`.
+   - **Produção:** veja [Colocar no ar](#colocar-no-ar). O jogo conecta automaticamente em `wss://<seu-dominio>/ws`.
 
 Outros scripts:
 
@@ -38,6 +38,25 @@ Outros scripts:
 - `npm run typecheck` roda só a verificação de tipos.
 
 O GitHub Actions (`.github/workflows/ci.yml`) roda typecheck, build, `check:maps`, `sim -- all` e `test:mp` a cada push e pull request.
+
+## Colocar no ar
+
+O jogo e o servidor multiplayer rodam num único serviço Node (WebSocket em `/ws`, verificação de saúde em `/health`).
+
+**Render (grátis, mais fácil).** O `render.yaml` já está configurado. Crie uma conta em render.com, clique em **New → Blueprint**, escolha este repositório e clique em **Apply**. Cada push no `main` faz um novo deploy. Limitações do plano grátis:
+
+- O serviço dorme após 15 minutos sem ninguém jogando, e o primeiro acesso depois disso leva cerca de 1 minuto.
+- O Render pode reiniciar o serviço a qualquer hora, o que encerra as partidas em andamento.
+- Não há região no Brasil. O serviço fica em Virginia (EUA), com ping estimado de 110–150 ms a partir do Nordeste.
+
+**VPS (Oracle Cloud Always Free em São Paulo, ou qualquer servidor Linux).** Ping bem menor e sem hibernação. Com Docker instalado:
+
+```bash
+docker build -t ebrashot .
+docker run -d --restart unless-stopped -p 80:3000 --name ebrashot ebrashot
+```
+
+Para HTTPS (necessário para o giroscópio no celular), coloque um proxy reverso como o Caddy na frente da porta 3000.
 
 ## Mapas e modos
 

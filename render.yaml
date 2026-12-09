@@ -1,0 +1,14 @@
+# Deploy no Render (plano grátis): no painel, New → Blueprint → escolha este repositório → Apply.
+# O jogo e o servidor multiplayer (WebSocket em /ws) rodam no mesmo serviço.
+services:
+  - type: web
+    name: ebrashot
+    runtime: node
+    plan: free
+    # Render não tem região no Brasil; Virginia (leste dos EUA) é a mais próxima
+    region: virginia
+    # --include=dev: o build precisa de vite e typescript mesmo se NODE_ENV=production
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: commit
