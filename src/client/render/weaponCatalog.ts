@@ -264,6 +264,10 @@ function tec9(c: BuildCtx) {
 }
 
 // ------------------------------------------------------------------ fuzis
+/** Monta USP-S/M4A1-S sem o silenciador (o jogador tirou com o botão direito). */
+let noSuppressor = false;
+export function setNoSuppressor(v: boolean) { noSuppressor = v; }
+
 /** Família AR-15: M4A4 (guarda-mão com trilhos) e M4A1-S (guarda-mão fino + supressor). */
 function ar15(c: BuildCtx, suppressed: boolean) {
   const g = c.g, by = 0.06;
@@ -307,7 +311,10 @@ function ar15(c: BuildCtx, suppressed: boolean) {
   // cano, bloco de gases com massa de mira em "A"
   cz(g, 0.0105, suppressed ? -0.5 : -0.6, ge, by, K.metalDark, 8);
   side(g, [[-0.398, by - 0.012], [-0.432, by - 0.012], [-0.426, by + 0.02], [-0.42, by + 0.06], [-0.41, by + 0.06], [-0.402, by + 0.02]], 0.015, K.black);
-  if (suppressed) {
+  if (suppressed && noSuppressor) {
+    cz(g, 0.013, -0.52, -0.5, by, K.metalDark, 8); // rosca do supressor
+    c.muzzle.position.set(0, by, -0.522);
+  } else if (suppressed) {
     cz(g, 0.021, -0.73, -0.5, by, K.black, 10);
     cz(g, 0.015, -0.735, -0.73, by, K.metalDark, 10);
     c.muzzle.position.set(0, by, -0.736);
@@ -935,6 +942,7 @@ export function buildCatalogWeapon(id: WeaponId, c: BuildCtx): boolean {
     case 'usp': {
       const mz = pistol(c, { L: 0.19, slide: K.metalDark, frame: K.polymer, hammer: true, nose: 'round', rail: true });
       cz(c.g, 0.008, mz - 0.012, mz, 0.038, K.metal, 8);
+      if (noSuppressor) { c.muzzle.position.set(0, 0.038, mz - 0.013); return true; }
       cz(c.g, 0.017, mz - 0.17, mz - 0.012, 0.038, K.black, 10);
       cz(c.g, 0.012, mz - 0.173, mz - 0.17, 0.038, K.metalDark, 10);
       c.muzzle.position.set(0, 0.038, mz - 0.174);

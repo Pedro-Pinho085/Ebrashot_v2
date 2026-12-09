@@ -209,7 +209,7 @@ export class Effects {
   }
 
   /** Sincroniza nuvens de fumaça com o snapshot. */
-  syncSmokes(list: { id: number; x: number; y: number; z: number; age: number; life: number }[]) {
+  syncSmokes(list: { id: number; x: number; y: number; z: number; age: number; life: number; cl?: number }[]) {
     for (const c of this.clouds.values()) c.seen = false;
     for (const s of list) {
       let c = this.clouds.get(s.id);
@@ -223,12 +223,15 @@ export class Effects {
       c.group.position.set(s.x, s.y, s.z);
       const grow = Math.min(1, s.age / 1.2);
       const fade = Math.min(1, (s.life - s.age) / 2.5);
+      // HE abriu um buraco: as nuvens se afastam do centro, encolhem e ficam ralas
+      const cl = s.cl ?? 0;
+      const push = 1 + cl * 0.9, shrink = 1 - cl * 0.55;
       c.sprites.forEach((sp, i) => {
         const b = c!.base[i];
         const wob = Math.sin(s.age * 0.4 + i) * 0.25;
-        sp.position.set(b.x * grow + wob, b.y * (0.4 + 0.6 * grow), b.z * grow);
-        sp.scale.setScalar((3.2 + (i % 3) * 0.6) * (0.4 + 0.6 * grow));
-        sp.material.opacity = 0.93 * fade;
+        sp.position.set(b.x * grow * push + wob, b.y * (0.4 + 0.6 * grow), b.z * grow * push);
+        sp.scale.setScalar((3.2 + (i % 3) * 0.6) * (0.4 + 0.6 * grow) * shrink);
+        sp.material.opacity = 0.93 * fade * (1 - cl * 0.6);
         sp.material.rotation = i + s.age * 0.05 * (i % 2 ? 1 : -1);
       });
     }

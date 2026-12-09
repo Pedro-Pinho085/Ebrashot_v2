@@ -354,7 +354,8 @@ export class ViewModel {
     this.inspectT = -1; this.meleeT = -1;
   }
 
-  onFire(id: WeaponId) {
+  /** sup: o disparo saiu silenciado (USP-S/M4A1-S com silenciador) */
+  onFire(id: WeaponId, sup = !!WEAPONS[id].sound.suppressed) {
     const def = WEAPONS[id];
     this.kickImpulse = def.kick;
     const m = this.cur;
@@ -368,7 +369,7 @@ export class ViewModel {
       this.kickZ.v += 1.2 * def.kick;
       this.kickR.v += 9 * def.kick;
     }
-    if (!def.sound.suppressed) {
+    if (!sup) {
       this.flash.visible = true; this.flashT = 0.045;
       this.flash.scale.setScalar((def.cls === 'sniper' || def.cls === 'shotgun' || def.cls === 'lmg' ? 0.32 : def.cls === 'smg' ? 0.17 : 0.2) * (0.8 + Math.random() * 0.4));
       this.flash.material.rotation = Math.random() * 6;

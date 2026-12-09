@@ -13,10 +13,10 @@ import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
 import {
   type Cmd, type HitboxPose, type Intent, type PlayerState, HG_CHEST, HG_HEAD, HG_LEGS, HG_MULT, bestWeapon,
-  createPlayerState, emptyCmd, extractPlayerState, eyeHeight, eyePos, hitTestPlayer, slotState, stepPlayer, switchWeapon,
+  TAG_TIME, createPlayerState, emptyCmd, extractPlayerState, eyeHeight, eyePos, hitTestPlayer, slotState, stepPlayer, switchWeapon,
 } from './player';
 import type { GameEvent, Phase, PlayerNet, Snapshot } from './protocol';
-import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, emptyNades, priceFor } from './weapons';
+import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, emptyNades, priceFor, shotSound } from './weapons';
 import { World, resistOf } from './world';
 
 export interface ServerPlayer extends PlayerState {
@@ -78,6 +78,11 @@ const DM_BUY_WINDOW = 10;
 /** Intervalo e duração da arma bônus do Mata-mata. */
 const DM_BONUS_EVERY = 90;
 const DM_BONUS_LEN = 30;
+/** Segundos para a fumaça fechar de novo depois de uma HE abrir um buraco. */
+const SMOKE_REFILL = 3;
+/** Queda: acima de 580 u/s (~14,7 m/s) machuca; 1024 u/s (~26 m/s) mata, como no Source. */
+const FALL_SAFE = 580 * 0.0254;
+const FALL_FATAL = 1024 * 0.0254;
 const DM_BONUS_POOL: WeaponId[] = ['ak47', 'm4a1', 'm4a1s', 'awp', 'deagle', 'mp9', 'ump45', 'p90', 'famas', 'galil', 'ssg08', 'usp', 'glock', 'p250', 'nova'];
 
 /**
@@ -90,9 +95,13 @@ const CMD_BURST = 6;
 const REWIND_SLACK_TICKS = 13;
 const REWIND_MAX_TICKS = 38;
 
-export interface Smoke { id: number; pos: V3; age: number; life: number }
+export interface Smoke {
+  id: number; pos: V3; age: number; life: number;
+  /** 0..1: quanto uma HE abriu a fumaça (fecha sozinha em ~3 s) */
+  clear: number;
+}
 export interface Fire { id: number; pos: V3; r: number; age: number; life: number; owner: number; team: Team }
-export interface Item { id: number; w: WeaponId; mag: number; res: number; pos: V3; yaw: number; noPick: number; noPickUntil: number }
+export interface Item { id: number; w: WeaponId; mag: number; res: number; alt?: boolean; pos: V3; yaw: number; noPick: number; noPickUntil: number }
 export interface Noise { pos: V3; time: number; id: number; team: Team }
 
 export interface MatchOptions {
@@ -626,7 +635,7 @@ export class Match {
     this.stepGrenades();
     this.stepDecoys();
     this.stepFires();
-    for (const s of this.smokes) s.age += DT;
+    for (const s of this.smokes) { s.age += DT; if (s.clear > 0) s.clear = Math.max(0, s.clear - DT / SMOKE_REFILL); }
     this.smokes = this.smokes.filter((s) => s.age < s.life);
     this.noises = this.noises.filter((n) => this.time - n.time < 3);
     if (this.tickN % 8 === 0) this.updateSpotted();
@@ -762,6 +771,12 @@ export class Match {
       }
       case 'reload': this.broadcast({ e: 'reload', id: p.id, w: i.weapon }); break;
       case 'dry': this.toPlayer(p, { e: 'dry', id: p.id }); break;
+      case 'land': {
+        if (i.speed <= FALL_SAFE || p.noclip) break;
+        const dmg = ((i.speed - FALL_SAFE) / (FALL_FATAL - FALL_SAFE)) * 100;
+        if (dmg >= 1) this.damage(p, null, dmg, 1, HG_LEGS, 'world', false, p.pos);
+        break;
+      }
       default: break;
     }
   }
@@ -832,7 +847,8 @@ export class Match {
       break;
     }
     if (!stopped) passSegsUntil(def.range);
-    this.broadcast({ e: 'shot', id: p.id, w: wid, o: { ...origin }, end: at(Math.min(endT, def.range)), sup: !!WEAPONS[wid].sound.suppressed, ...(pellet ? { pi: pellet } : {}) });
+    const alt = !!slotState(p, wid)?.alt;
+    this.broadcast({ e: 'shot', id: p.id, w: wid, o: { ...origin }, end: at(Math.min(endT, def.range)), sup: !!shotSound(def, alt).suppressed, ...(pellet ? { pi: pellet } : {}) });
   }
 
   private processMelee(p: ServerPlayer, origin: V3, dir: V3, heavy: boolean) {
@@ -873,6 +889,11 @@ export class Match {
     }
     const dealt = Math.max(1, Math.floor(hp));
     v.hp -= dealt;
+    // tagging: tiro e faca desaceleram a vítima (fogo, queda e explosão não)
+    if (w !== 'bomb' && w !== 'world' && (WEAPONS[w].slot <= 2)) {
+      v.tag = TAG_TIME;
+      if (v.onGround) { v.vel.x *= 0.6; v.vel.z *= 0.6; }
+    }
     if (att) v.dmgFrom.set(att.id, (v.dmgFrom.get(att.id) ?? 0) + Math.min(dealt, dealt + v.hp));
     this.broadcast({ e: 'hit', att: att?.id ?? 0, vic: v.id, dmg: dealt, hg, p: { x: r3(pos.x), y: r3(pos.y), z: r3(pos.z) }, armor: armored });
     if (v.brain && att) v.brain.onDamaged(att, this.time);
@@ -960,17 +981,17 @@ export class Match {
     let pos = { x: p.pos.x + fwd.x * 1.4, y: 0, z: p.pos.z + fwd.z * 1.4 };
     if (!this.world.los({ x: e.x, y: e.y - 0.6, z: e.z }, { x: pos.x, y: e.y - 0.6, z: pos.z })) pos = { x: p.pos.x, y: 0, z: p.pos.z };
     pos.y = this.world.groundHeight(pos.x, pos.z, p.pos.y + 1) + 0.04;
-    let mag = 0, res = 0;
+    let mag = 0, res = 0, alt = false;
     if (w === 'c4') {
       p.inv.c4 = false;
       if (p.plantT > 0) { p.plantT = 0; p.busy = false; }
     } else {
       const s = slotState(p, w);
       if (!s) return;
-      mag = s.mag; res = s.res;
+      mag = s.mag; res = s.res; alt = !!s.alt;
       if (p.inv.primary?.id === w) p.inv.primary = null; else p.inv.secondary = null;
     }
-    const it: Item = { id: this.nextEnt++, w, mag, res, pos, yaw: Math.random() * Math.PI * 2, noPick: p.id, noPickUntil: this.time + 1 };
+    const it: Item = { id: this.nextEnt++, w, mag, res, alt, pos, yaw: Math.random() * Math.PI * 2, noPick: p.id, noPickUntil: this.time + 1 };
     this.items.push(it);
     if (w === 'c4') { this.bomb.st = 'dropped'; this.bomb.carrier = 0; this.bomb.pos = { ...pos }; this.bomb.itemId = it.id; }
     this.broadcast({ e: 'drop', id: p.id, w });
@@ -993,7 +1014,7 @@ export class Match {
           if (!usePressed) continue;
           this.dropWeapon(p, p.inv[key]!.id);
         }
-        p.inv[key] = { id: it.w, mag: it.mag, res: it.res };
+        p.inv[key] = { id: it.w, mag: it.mag, res: it.res, alt: it.alt };
         if (p.weapon === 'knife' || usePressed) switchWeapon(p, it.w);
       }
       this.items.splice(i, 1);
@@ -1017,6 +1038,11 @@ export class Match {
     switch (g.g) {
       case 'he': {
         this.broadcast({ e: 'det', g: 'he', p: pos });
+        // a explosão abre um buraco na fumaça por alguns segundos
+        for (const s of this.smokes) {
+          const d = Math.hypot(s.pos.x - pos.x, s.pos.z - pos.z);
+          if (d < 6 && Math.abs(s.pos.y - pos.y) < 4) s.clear = Math.max(s.clear, clamp(1.25 - d / 6, 0.5, 1));
+        }
         this.noises.push({ pos, time: this.time, id: g.owner, team: g.team });
         for (const p of this.players.values()) {
           if (!p.alive || (!this.hostileTo(p, g.owner, g.team) && p.id !== g.owner)) continue;
@@ -1050,7 +1076,7 @@ export class Match {
       case 'smoke': {
         const y = this.world.groundHeight(pos.x, pos.z, pos.y + 0.3);
         const sp = { x: pos.x, y, z: pos.z };
-        this.smokes.push({ id: this.nextEnt++, pos: sp, age: 0, life: 18 });
+        this.smokes.push({ id: this.nextEnt++, pos: sp, age: 0, life: 18, clear: 0 });
         this.fires = this.fires.filter((f) => Math.hypot(f.pos.x - sp.x, f.pos.z - sp.z) > 4.5);
         this.broadcast({ e: 'det', g: 'smoke', p: sp });
         break;
@@ -1110,7 +1136,8 @@ export class Match {
     for (const s of this.smokes) {
       if (s.age < 0.6) continue;
       const c = { x: s.pos.x, y: s.pos.y + 1.6, z: s.pos.z };
-      const R = 3.9;
+      const R = 3.9 * (1 - 0.8 * s.clear);
+      if (R < 0.8) continue;
       const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
       const L2 = dx * dx + dy * dy + dz * dz || 1;
       const t = clamp(((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) / L2, 0, 1);
@@ -1161,7 +1188,7 @@ export class Match {
         yw: r3(p.yaw), pt: r3(p.pitch), dk: r2(p.duck), w: p.weapon,
         hp: p.hp, ar: Math.round(p.armor), hm: p.helmet, kit: p.kit, mo: friend ? p.money : 0,
         k: p.kills, d: p.deaths, as: p.assists, c4: friend ? p.inv.c4 : false, sp: p.spottedUntil > this.time, ping: p.ping,
-        pts: p.pts, sk: p.skins[p.weapon] ?? '',
+        pts: p.pts, sk: (p.skins[p.weapon] ?? '') + (WEAPONS[p.weapon].altMode === 'silencer' && slotState(p)?.alt ? '~ns' : ''),
       });
     }
     const showBomb = !me || me.team === 'T' || this.bomb.st === 'planted' || this.bomb.st === 'defused' || this.bomb.st === 'exploded';
@@ -1184,7 +1211,7 @@ export class Match {
         ...this.grenades.map((g) => ({ id: g.id, g: g.g, x: r2(g.pos.x), y: r2(g.pos.y), z: r2(g.pos.z) })),
         ...this.decoys.map((d) => ({ id: d.id, g: 'decoy' as GrenadeId, x: r2(d.pos.x), y: r2(d.pos.y), z: r2(d.pos.z) })),
       ],
-      sm: this.smokes.map((s) => ({ id: s.id, x: r2(s.pos.x), y: r2(s.pos.y), z: r2(s.pos.z), age: r2(s.age), life: s.life })),
+      sm: this.smokes.map((s) => ({ id: s.id, x: r2(s.pos.x), y: r2(s.pos.y), z: r2(s.pos.z), age: r2(s.age), life: s.life, cl: r2(s.clear) })),
       fi: this.fires.map((f) => ({ id: f.id, x: r2(f.pos.x), y: r2(f.pos.y), z: r2(f.pos.z), r: f.r, age: r2(f.age), life: f.life })),
       it: this.items.map((i) => ({ id: i.id, w: i.w, x: r2(i.pos.x), y: r2(i.pos.y), z: r2(i.pos.z), yw: r2(i.yaw) })),
       bomb: showBomb

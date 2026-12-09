@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildCatalogWeapon, side } from './weaponCatalog';
+import { buildCatalogWeapon, setNoSuppressor, side } from './weaponCatalog';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team } from '../../shared/constants';
 import { type WeaponId, WEAPONS } from '../../shared/weapons';
@@ -191,11 +191,15 @@ export const DUAL_GAP = 0.24;
 
 /** Arma low poly modular. Frente = -Z, origem = empunhadura. `skin` recolore as peças (só armas de fogo). */
 export function buildWeapon(id: WeaponId, skin = ''): WeaponModel {
+  // sufixo "~ns": USP-S/M4A1-S sem o silenciador
+  const ns = skin.endsWith('~ns');
+  if (ns) skin = skin.slice(0, -3);
   const def = skinById(skin);
   const firearm = WEAPONS[id] && WEAPONS[id].slot <= 1;
   activeSkin = def && firearm ? def : null;
   skinPart = 0;
-  try { return buildWeaponRaw(id); } finally { activeSkin = null; }
+  setNoSuppressor(ns);
+  try { return buildWeaponRaw(id); } finally { activeSkin = null; setNoSuppressor(false); }
 }
 
 function buildWeaponRaw(id: WeaponId): WeaponModel {

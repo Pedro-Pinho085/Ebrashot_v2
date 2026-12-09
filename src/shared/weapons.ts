@@ -62,8 +62,14 @@ export interface WeaponDef {
   pattern: [number, number][]; // padrão de spray cumulativo em graus (pitch para cima, yaw para direita)
   recoilRecover: number; // índices de recuo recuperados por segundo
   kick: number; // intensidade visual do coice
-  sound: { pitch: number; len: number; gain: number; suppressed?: boolean; boom?: number };
+  sound: WeaponSound;
+  /** botão direito alterna: silenciador (USP-S, M4A1-S) ou rajada de 3 (Glock, FAMAS) */
+  altMode?: 'silencer' | 'burst';
+  /** rajada: intervalo entre as balas, espera depois da rajada e imprecisão extra */
+  burst?: { interval: number; cooldown: number; spread: number };
 }
+
+export interface WeaponSound { pitch: number; len: number; gain: number; suppressed?: boolean; boom?: number }
 
 const U = 0.0254;
 
@@ -150,11 +156,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   glock: gun('glock', 'Glock-18', 'pistol', {
     price: 200, team: 'T', damage: 30, armorPen: 0.47, rangeMod: 0.85, range: 150, fireInterval: 0.15, mag: 20, reserve: 120,
     speed: 240 * U, pattern: pat(PISTOL_PATTERN, 0.7), sound: { pitch: 1.25, len: 0.18, gain: 0.55 },
+    altMode: 'burst', burst: { interval: 0.055, cooldown: 0.5, spread: 0.012 },
   }),
   usp: gun('usp', 'USP-S', 'pistol', {
     price: 200, team: 'CT', damage: 35, armorPen: 0.505, rangeMod: 0.91, range: 150, fireInterval: 0.17, mag: 12, reserve: 24,
     speed: 240 * U, spread: sp(SP_PISTOL, { stand: 0.0042, crouch: 0.0032, move: 0.025, air: 0.2, fire: 0.03 }),
-    pattern: pat(PISTOL_PATTERN, 0.75), sound: { pitch: 1.6, len: 0.12, gain: 0.35, suppressed: true },
+    pattern: pat(PISTOL_PATTERN, 0.75), sound: { pitch: 1.6, len: 0.12, gain: 0.35, suppressed: true }, altMode: 'silencer',
   }),
   p2000: gun('p2000', 'P2000', 'pistol', {
     price: 200, team: 'CT', damage: 35, armorPen: 0.505, rangeMod: 0.91, range: 150, fireInterval: 0.17, mag: 13, reserve: 52,
@@ -266,6 +273,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     price: 2050, team: 'CT', damage: 30, armorPen: 0.7, rangeMod: 0.96, fireInterval: 0.09, mag: 25, reserve: 90,
     speed: 220 * U, spread: sp(SP_RIFLE, { stand: 0.0055 }), pattern: genPattern(25, 0.6, 1.4, 12),
     sound: { pitch: 1.05, len: 0.24, gain: 0.7, boom: 0.25 },
+    altMode: 'burst', burst: { interval: 0.075, cooldown: 0.55, spread: -0.002 },
   }),
   ak47: gun('ak47', 'AK-47', 'rifle', {
     price: 2700, team: 'T', damage: 36, armorPen: 0.775, rangeMod: 0.98, fireInterval: 0.1, mag: 30, reserve: 90, reloadTime: 2.45,
@@ -280,6 +288,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     price: 2900, team: 'CT', damage: 38, armorPen: 0.7, rangeMod: 0.99, fireInterval: 0.1, mag: 20, reserve: 80, reloadTime: 3.1,
     speed: 225 * U, spread: sp(SP_RIFLE, { stand: 0.0035, crouch: 0.0028, move: 0.12, air: 0.42, fire: 0.006, recovery: 0.33 }),
     pattern: pat(M4_PATTERN.slice(0, 20), 0.85), kick: 0.75, sound: { pitch: 1.5, len: 0.14, gain: 0.38, suppressed: true },
+    altMode: 'silencer',
   }),
   sg553: gun('sg553', 'SG 553', 'rifle', {
     price: 3000, team: 'T', damage: 30, armorPen: 1.0, rangeMod: 0.98, fireInterval: 0.09, mag: 30, reserve: 90,
@@ -387,3 +396,12 @@ export function patternAt(def: WeaponDef, idx: number): [number, number] {
   const f = idx - i;
   return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f];
 }
+
+/** Som do disparo levando em conta o silenciador removido (alt = modo alternativo ligado). */
+export function shotSound(def: WeaponDef, alt: boolean): WeaponSound {
+  if (def.altMode !== 'silencer' || !alt) return def.sound;
+  return { pitch: def.sound.pitch * 0.62, len: def.cls === 'pistol' ? 0.2 : 0.26, gain: 0.7, boom: def.cls === 'pistol' ? 0.15 : 0.3 };
+}
+
+/** Imprecisão extra do silenciador removido (CS2: sem o silenciador a arma espalha mais). */
+export const UNSUPPRESSED_SPREAD = 1.3;

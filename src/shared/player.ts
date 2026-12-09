@@ -6,11 +6,15 @@ import {
 import type { V3 } from './math';
 import { DEG, clamp, dirFromAngles, hash2, lerp, mulberry32, raySphereLocal } from './math';
 import type { GrenadeId, WeaponId } from './weapons';
-import { GRENADES, WEAPONS, emptyNades, patternAt } from './weapons';
+import { GRENADES, UNSUPPRESSED_SPREAD, WEAPONS, emptyNades, patternAt } from './weapons';
 import type { World } from './world';
 import { rayBox } from './world';
 
-export interface WeaponSlotState { id: WeaponId; mag: number; res: number }
+export interface WeaponSlotState {
+  id: WeaponId; mag: number; res: number;
+  /** modo alternativo: silenciador removido (USP-S/M4A1-S) ou rajada ligada (Glock/FAMAS) */
+  alt?: boolean;
+}
 export interface Inventory {
   primary: WeaponSlotState | null;
   secondary: WeaponSlotState | null;
@@ -46,6 +50,14 @@ export interface PlayerState {
   frozen: boolean;
   busy: boolean;
   alive: boolean;
+  /** tagging: segundos de lentidão restantes depois de levar um tiro */
+  tag: number;
+  /** balas que ainda faltam na rajada atual (Glock/FAMAS) */
+  burst: number;
+  /** modo Treino: voa e atravessa paredes */
+  noclip: boolean;
+  /** está numa escada */
+  ladder: boolean;
 }
 
 export interface Cmd {
@@ -68,7 +80,9 @@ export type Intent =
   | { type: 'reload'; weapon: WeaponId }
   | { type: 'pin'; g: GrenadeId }
   | { type: 'jump' }
-  | { type: 'land'; speed: number };
+  | { type: 'land'; speed: number }
+  /** trocou o modo da arma (silenciador/rajada) */
+  | { type: 'alt'; weapon: WeaponId; on: boolean };
 
 export type Emit = (i: Intent) => void;
 
@@ -81,6 +95,7 @@ export function createPlayerState(id: number): PlayerState {
     inv: { primary: null, secondary: null, nades: emptyNades(), c4: false, zeus: 0 },
     deployT: 0, nextFireT: 0, reloadT: 0, throwT: 0, throwStrength: 1, scope: 0, rescope: 0,
     recoilIdx: 0, shotInacc: 0, sinceShot: 10, shots: 0, prevBtn: 0, frozen: false, busy: false, alive: true,
+    tag: 0, burst: 0, noclip: false, ladder: false,
   };
 }
 
@@ -130,7 +145,7 @@ export function switchWeapon(p: PlayerState, id: WeaponId) {
   if (p.weapon !== id && !(GRENADES as string[]).includes(p.weapon) && p.weapon !== 'c4') p.lastWeapon = p.weapon;
   p.weapon = id;
   p.deployT = WEAPONS[id].deployTime;
-  p.reloadT = 0; p.scope = 0; p.rescope = 0; p.throwT = 0; p.recoilIdx = 0; p.shotInacc = 0;
+  p.reloadT = 0; p.scope = 0; p.rescope = 0; p.throwT = 0; p.recoilIdx = 0; p.shotInacc = 0; p.burst = 0;
   if (p.nextFireT < 0) p.nextFireT = 0;
 }
 
@@ -141,7 +156,11 @@ export function computeInaccuracy(p: PlayerState): number {
   const speed = Math.hypot(p.vel.x, p.vel.z);
   const mv = clamp((speed - def.speed * 0.34) / (def.speed * 0.66), 0, 1);
   inacc += sp.move * mv;
-  if (!p.onGround) inacc += sp.air;
+  if (!p.onGround && !p.ladder) inacc += sp.air;
+  if (p.ladder) inacc += sp.move;
+  const alt = !!slotState(p)?.alt;
+  if (alt && def.altMode === 'silencer') inacc *= UNSUPPRESSED_SPREAD;
+  if (alt && def.burst) inacc = Math.max(0, inacc + def.burst.spread);
   return inacc + p.shotInacc;
 }
 
@@ -151,8 +170,14 @@ export function maxSpeedFor(p: PlayerState, walk: boolean): number {
   if (p.scope > 0) s = Math.min(s, 100 * 0.0254);
   if (p.duck > 0.5) s *= CROUCH_MULT;
   else if (walk) s *= WALK_MULT;
+  // tagging: quem leva tiro fica mais lento por um instante
+  if (p.tag > 0) s *= 1 - TAG_SLOW * Math.min(1, p.tag / TAG_TIME);
   return s;
 }
+
+/** Tagging: duração e quanto a velocidade máxima cai logo depois de levar um tiro. */
+export const TAG_TIME = 0.45;
+export const TAG_SLOW = 0.55;
 
 // ---------------------------------------------------------------- colisão
 const tmpBoxes: any[] = [];
@@ -248,11 +273,19 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
     p.duck = nd;
   }
 
+  if (p.tag > 0) p.tag = Math.max(0, p.tag - DT);
+
   // --- movimento
   let fwd = clamp(cmd.mz, -1, 1), side = clamp(cmd.mx, -1, 1);
   const ml = Math.hypot(fwd, side);
   if (ml > 1) { fwd /= ml; side /= ml; }
   if (p.frozen || p.busy) { fwd = 0; side = 0; }
+  if (p.noclip) {
+    noclipMove(p, fwd, side, btn);
+    stepWeapon(p, cmd, pressed, emit);
+    p.prevBtn = btn;
+    return;
+  }
   const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
   let wx = -sy * fwd + cy * side, wz = -cy * fwd - sy * side;
   const wl = Math.hypot(wx, wz);
@@ -280,6 +313,19 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
 
   stepWeapon(p, cmd, pressed, emit);
   p.prevBtn = btn;
+}
+
+/** Treino: voa na direção da mira, sem colisão (Espaço sobe, Ctrl desce, Shift devagar). */
+function noclipMove(p: PlayerState, fwd: number, side: number, btn: number) {
+  const f = dirFromAngles(p.yaw, p.pitch);
+  const r = { x: Math.cos(p.yaw), z: -Math.sin(p.yaw) };
+  const up = (btn & BTN_JUMP ? 1 : 0) - (btn & BTN_CROUCH ? 1 : 0);
+  const sp = btn & BTN_WALK ? 3 : 9;
+  p.vel.x = (f.x * fwd + r.x * side) * sp;
+  p.vel.y = (f.y * fwd + up) * sp;
+  p.vel.z = (f.z * fwd + r.z * side) * sp;
+  p.pos.x += p.vel.x * DT; p.pos.y += p.vel.y * DT; p.pos.z += p.vel.z * DT;
+  p.onGround = false; p.duck = 0;
 }
 
 function accelerate(p: PlayerState, wx: number, wz: number, wishspd: number, accelBase: number, accel: number) {
@@ -320,6 +366,12 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
   if (pressed & BTN_RELOAD) startReload();
   if (def.scopeFov && (pressed & BTN_ALT) && p.reloadT <= 0 && p.deployT <= 0) {
     p.scope = (p.scope + 1) % (def.scopeFov.length + 1); p.rescope = 0;
+  }
+  // botão direito: coloca/tira o silenciador (leva um tempo) ou liga/desliga a rajada
+  if (def.altMode && slot && (pressed & BTN_ALT) && p.reloadT <= 0 && p.deployT <= 0 && p.burst === 0) {
+    slot.alt = !slot.alt;
+    if (def.altMode === 'silencer') p.deployT = def.cls === 'pistol' ? 1.0 : 1.25;
+    emit?.({ type: 'alt', weapon: p.weapon, on: slot.alt });
   }
 
   // granadas
@@ -375,12 +427,17 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
   }
 
   const held = !!(btn & BTN_FIRE);
-  const trigger = def.auto || cmd.as ? held : !!(pressed & BTN_FIRE);
+  const burst = slot?.alt ? def.burst : undefined;
+  // rajada: um clique dispara 3 balas seguidas; a rajada continua mesmo soltando o botão
+  const cont = !!burst && p.burst > 0;
+  const trigger = cont || (def.auto && !burst) || cmd.as ? held || cont : !!(pressed & BTN_FIRE);
   if (!trigger || p.nextFireT > 0 || p.deployT > 0 || p.reloadT > 0 || !slot) return;
   if (slot.mag <= 0) {
+    p.burst = 0;
     if (slot.res > 0) startReload(); else { emit?.({ type: 'dry' }); p.nextFireT = 0.25; }
     return;
   }
+  if (burst && !cont) p.burst = 3;
   slot.mag--;
   const [pp, py] = patternAt(def, p.recoilIdx);
   const inacc = computeInaccuracy(p);
@@ -403,7 +460,9 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
   p.recoilIdx += 1;
   p.shotInacc += def.spread.fire;
   p.sinceShot = 0;
-  p.nextFireT = p.nextFireT > -DT ? p.nextFireT + def.fireInterval : def.fireInterval;
+  let interval = def.fireInterval;
+  if (burst) { p.burst = Math.max(0, p.burst - 1); interval = p.burst > 0 ? burst.interval : burst.cooldown; }
+  p.nextFireT = p.nextFireT > -DT ? p.nextFireT + interval : interval;
   if (p.scope > 0 && def.bolt) { p.rescope = p.scope; p.scope = 0; }
   const origin = eyePos(p);
   emit?.({ type: 'shot', origin, dir, weapon: def.id, recoil: p.recoilIdx, pellet: 0 });

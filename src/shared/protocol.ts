@@ -30,7 +30,7 @@ export interface MePriv { st: PlayerState; money: number; hp: number; armor: num
 }
 
 export interface GrenadeNet { id: number; g: GrenadeId; x: number; y: number; z: number }
-export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number }
+export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number; /** buraco aberto por HE (0..1) */ cl: number }
 export interface FireNet { id: number; x: number; y: number; z: number; r: number; age: number; life: number }
 export interface ItemNet { id: number; w: WeaponId; x: number; y: number; z: number; yw: number }
 

@@ -8,7 +8,7 @@ import {
   type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer,
 } from '../shared/player';
 import type { GameEvent, GrenadeNet, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
-import { type WeaponId, WEAPONS, patternAt } from '../shared/weapons';
+import { type WeaponId, WEAPONS, patternAt, shotSound } from '../shared/weapons';
 import { World } from '../shared/world';
 import type { GameAudio } from './audio';
 import { Hud } from './hud/hud';
@@ -298,7 +298,12 @@ export class Game {
     };
     window.addEventListener('resize', this.onResize);
     this.resize();
-    this.vm.skinFor = (id) => this.wallet?.equip[id] ?? '';
+    this.vm.skinFor = (id) => {
+      const sk = this.wallet?.equip[id] ?? '';
+      const st = this.predicted;
+      const slot = st?.inv.primary?.id === id ? st.inv.primary : st?.inv.secondary?.id === id ? st.inv.secondary : null;
+      return WEAPONS[id].altMode === 'silencer' && slot?.alt ? `${sk}~ns` : sk;
+    };
     this.vm.warm();
     this.renderer.compile(this.scene, this.camera);
     this.last = performance.now();
@@ -648,7 +653,9 @@ export class Game {
         const def = WEAPONS[i.weapon];
         const pellet = i.pellet ?? 0;
         // escopetas: som, coice e clarão só no primeiro chumbo
-        if (!pellet) { this.audio.gunshot(def); this.vm.onFire(i.weapon); }
+        const alt = !!(st.inv.primary?.id === i.weapon ? st.inv.primary.alt : st.inv.secondary?.id === i.weapon ? st.inv.secondary.alt : false);
+        const sup = !!shotSound(def, alt).suppressed;
+        if (!pellet) { this.audio.gunshot(def, undefined, alt); this.vm.onFire(i.weapon, sup); }
         const wall = this.world.raycast(i.origin, i.dir, def.range);
         let end = wall ? wall.t : def.range;
         let hitPlayer = false;
@@ -668,7 +675,7 @@ export class Game {
           this.audio.impact(mat, p);
         }
         if (def.slot <= 1 && pellet < 3 && Math.random() < (def.cls === 'sniper' ? 1 : 0.55)) this.effects.tracer(this.muzzleWorld(), p);
-        if (!pellet && this.effects.light && this.effects.lightsOn && !def.sound.suppressed) this.effects.muzzle(this.muzzleWorld(), 0.01);
+        if (!pellet && this.effects.light && this.effects.lightsOn && !sup) this.effects.muzzle(this.muzzleWorld(), 0.01);
         break;
       }
       case 'melee': this.vm.onMelee(i.heavy); this.audio.knife(false); break;
@@ -682,9 +689,14 @@ export class Game {
       case 'pin': this.audio.pin(); break;
       case 'throw': this.audio.throwSnd(); break;
       case 'land': if (i.speed > 4) this.audio.land(this.world.floorMaterial(st.pos)); break;
+      case 'alt': {
+        const def = WEAPONS[i.weapon];
+        this.audio.ui('pickup');
+        this.hud.toast(def.altMode === 'silencer' ? (i.on ? 'Silenciador removido' : 'Silenciador colocado') : (i.on ? 'Modo rajada' : 'Modo semiautomático'));
+        break;
+      }
       default: break;
     }
-    void st;
   }
 
   // ---------------------------------------------------------------- eventos
@@ -701,11 +713,13 @@ export class Game {
         let mz = e.o;
         if (m?.weapon) { const v = new THREE.Vector3(); m.weapon.muzzle.getWorldPosition(v); mz = { x: v.x, y: v.y, z: v.z }; }
         const pi = e.pi ?? 0;
-        if (!pi && !def.sound.suppressed) this.effects.muzzle(mz, def.cls === 'sniper' || def.cls === 'shotgun' ? 0.9 : 0.6);
+        const sup = e.sup ?? !!def.sound.suppressed;
+        const alt = def.altMode === 'silencer' && !sup;
+        if (!pi && !sup) this.effects.muzzle(mz, def.cls === 'sniper' || def.cls === 'shotgun' ? 0.9 : 0.6);
         if (pi < 3 && (Math.random() < 0.6 || def.cls === 'sniper')) this.effects.tracer(mz, e.end);
-        if (!pi) this.audio.gunshot(def, e.o);
+        if (!pi) this.audio.gunshot(def, e.o, alt);
         this.bulletWhiz(e.o, e.end);
-        if (e.id === this.specId()) { this.vm.onFire(e.w); if (this.specVm) this.specVm.reloadT = 0; }
+        if (e.id === this.specId()) { this.vm.onFire(e.w, sup); if (this.specVm) this.specVm.reloadT = 0; }
         break;
       }
       case 'impact': if (e.id !== you) { this.effects.impact(e.p, e.n, e.m); this.audio.impact(e.m, e.p); } break;
@@ -870,7 +884,7 @@ export class Game {
     this.hud.update(dt, {
       hp: specP ? specP.hp : me?.hp ?? 0, armor: specP ? specP.ar : me?.armor ?? 0, helmet: specP ? specP.hm : !!me?.helmet,
       money: me?.money ?? 0, kit: specP ? specP.kit : !!me?.kit, c4: specP ? specP.c4 : !!st?.inv.c4,
-      weaponName: specP ? WEAPONS[specP.w].name : def ? def.name : '', mag: slot?.mag ?? 0, res: slot?.res ?? 0, showAmmo: !specP && !!slot,
+      weaponName: specP ? WEAPONS[specP.w].name : def ? def.name + (slot?.alt ? (def.altMode === 'burst' ? ' · rajada' : ' · sem silenciador') : '') : '', mag: slot?.mag ?? 0, res: slot?.res ?? 0, showAmmo: !specP && !!slot,
       panels: alive || !!specP,
       inacc: st ? computeInaccuracy(st) : 0, scoped: alive && !!st && st.scope > 0, alive,
       plantP: me?.plantP ?? 0, defuseP: me?.defuseP ?? 0, canBuy: !!me?.canBuy, hint, spectating,

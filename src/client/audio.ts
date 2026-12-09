@@ -1,6 +1,6 @@
 import type { Mat } from '../shared/map';
 import type { V3 } from '../shared/math';
-import { type WeaponDef, type WeaponId, WEAPONS } from '../shared/weapons';
+import { type WeaponDef, type WeaponId, WEAPONS, shotSound } from '../shared/weapons';
 
 /**
  * Áudio 100% procedural (Web Audio API).
@@ -242,8 +242,9 @@ export class GameAudio {
   }
 
   // ------------------------------------------------------------------ armas
-  gunshot(def: WeaponDef, pos?: V3) {
-    const s = def.sound;
+  /** alt: silenciador removido (USP-S/M4A1-S) */
+  gunshot(def: WeaponDef, pos?: V3, alt = false) {
+    const s = shotSound(def, alt);
     const dur = s.len;
     const d = pos ? this.dist(pos) : 0;
     const boom0 = s.boom ?? 0;
