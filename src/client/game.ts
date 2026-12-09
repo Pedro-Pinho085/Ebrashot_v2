@@ -5,8 +5,9 @@ import { buildMap } from '../shared/maps';
 import { MODES, type ModeDef, ARMS_RACE } from '../shared/modes';
 import { type V3, DEG, angleDiff, clamp, dirFromAngles, lerp } from '../shared/math';
 import {
-  type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer,
+  type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer, throwParams,
 } from '../shared/player';
+import { type GrenadeProj, stepGrenade } from '../shared/grenades';
 import type { GameEvent, GrenadeNet, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
 import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, patternAt, priceFor, shotSound } from '../shared/weapons';
 import { World } from '../shared/world';
@@ -230,6 +231,7 @@ export class Game {
       onRadio: () => { if (this.predicted?.alive && !this.mode.ffa) this.comms.toggleRadio(); },
       onPing: () => this.sendMark(),
       onAutobuy: () => this.autoBuy(),
+      onNoclip: () => { if (this.mode.practice) this.conn.noclip(); else this.hud.toast('Voo livre só no modo Treino'); },
       onVote: (yes) => { if (this.voteOpen) { this.conn.castVote(yes); this.voteOpen = false; this.hud.toast(yes ? 'Você votou SIM' : 'Você votou NÃO'); } },
       onRebuy: () => this.reBuy(),
       captureKey: (c) => this.comms.captureKey(c),
@@ -860,6 +862,46 @@ export class Game {
     }
   }
 
+  // ---------------------------------------------------------------- Treino: prévia da granada
+  private nadeLine: THREE.Line | null = null;
+  private nadeEnd: THREE.Mesh | null = null;
+  private static readonly NADE_PTS = 200;
+  private updateNadePreview() {
+    const st = this.predicted;
+    const show = !!st && st.alive && this.mode.practice && WEAPONS[st.weapon]?.slot === 3;
+    if (!show) { if (this.nadeLine) { this.nadeLine.visible = false; this.nadeEnd!.visible = false; } return; }
+    if (!this.nadeLine) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Game.NADE_PTS * 3), 3));
+      this.nadeLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x7fe3ff, transparent: true, opacity: 0.85, depthTest: false }));
+      this.nadeLine.frustumCulled = false; this.nadeLine.renderOrder = 10;
+      this.nadeEnd = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.36, 20), new THREE.MeshBasicMaterial({ color: 0x7fe3ff, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.9 }));
+      this.nadeEnd.rotation.x = -Math.PI / 2; this.nadeEnd.renderOrder = 10;
+      this.scene.add(this.nadeLine, this.nadeEnd);
+    }
+    // mira atual (input) sobre o estado previsto; botão direito sozinho = lançamento curto
+    const p = clonePlayerState(st!);
+    p.yaw = this.input.yaw; p.pitch = this.input.pitch;
+    const weak = this.input.down('alt') && !this.input.down('fire');
+    const t = throwParams(p, weak ? 0.5 : 1);
+    const g: GrenadeProj = { id: 0, g: st!.weapon as GrenadeId, owner: 0, team: 'T', pos: t.origin, vel: t.vel, age: 0, floorHit: false };
+    const arr = (this.nadeLine.geometry.getAttribute('position') as THREE.BufferAttribute);
+    let n = 0;
+    const put = () => { arr.setXYZ(n++, g.pos.x, g.pos.y, g.pos.z); };
+    put();
+    for (let i = 0; i < Game.NADE_PTS * 2 && n < Game.NADE_PTS; i++) {
+      const det = stepGrenade(g, this.world, DT, () => {});
+      if (i % 2 === 1 || det) put();
+      if (det) break;
+    }
+    arr.needsUpdate = true;
+    this.nadeLine.geometry.setDrawRange(0, n);
+    this.nadeLine.geometry.computeBoundingSphere();
+    this.nadeLine.visible = true;
+    this.nadeEnd!.position.set(g.pos.x, g.pos.y + 0.03, g.pos.z);
+    this.nadeEnd!.visible = true;
+  }
+
   /** votação aberta que ainda espera o seu voto */
   private voteOpen = false;
   private voteSeen = '';
@@ -1063,6 +1105,7 @@ export class Game {
     if (this.hud.buyOpen && me && snap && this.team) this.hud.renderBuy(this.team, me.money, me.armor, me.helmet, snap.round.buyLeft, this.mode.buy === 'free');
     if (this.hud.buyOpen && me && !me.canBuy) { this.hud.closeBuy(); this.relock(); }
     this.updateMarks();
+    this.updateNadePreview();
     this.calloutT -= dt;
     if (this.calloutT <= 0) {
       this.calloutT = 0.25;

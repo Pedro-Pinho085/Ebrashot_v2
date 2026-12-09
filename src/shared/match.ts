@@ -1,6 +1,6 @@
 import { BotBrain, botBuy } from './bot';
 import {
-  BOMB_TIMER, BTN_DROP, BTN_FIRE, BTN_USE, BTN_WALK, BUY_TIME, DEFUSE_REWARD, DEFUSE_TIME, DEFUSE_TIME_KIT, DT, FREEZE_TIME,
+  BOMB_TIMER, BTN_CROUCH, BTN_DROP, BTN_FIRE, BTN_USE, BTN_WALK, BUY_TIME, DEFUSE_REWARD, DEFUSE_TIME, DEFUSE_TIME_KIT, DT, FREEZE_TIME,
   LOSS_BONUS, MAX_MONEY, MAX_ROUNDS, PLANT_BONUS_TEAM, PLANT_REWARD, PLANT_TIME, POST_ROUND_TIME, REWARD_WIN_BOMB,
   REWARD_WIN_DEFUSE, REWARD_WIN_ELIM, REWARD_WIN_TIME, ROUND_TIME, START_MONEY, TICK_RATE, type Team, otherTeam,
 } from './constants';
@@ -310,7 +310,8 @@ export class Match {
     const free = (s: V3) => !used.some((u) => Math.hypot(u.x - s.x, u.z - s.z) < 1.2);
     const nodes = this.map.nav.nodes;
     const toward = (from: V3, to: V3) => Math.atan2(-(to.x - from.x), -(to.z - from.z));
-    if (this.mode.respawn && nodes.length) {
+    // Treino: humanos nascem na base do time; bots espalhados pelo mapa como alvo
+    if (this.mode.respawn && nodes.length && (!this.mode.practice || p.isBot)) {
       const enemies = [...this.players.values()].filter((o) => o.alive && this.isEnemy(p, o));
       let best = nodes[0], bestScore = -Infinity;
       for (let i = 0; i < 14; i++) {
@@ -343,6 +344,7 @@ export class Match {
     p.yaw = yaw; p.pitch = 0;
     p.spawnTime = this.time; p.respawnAt = 0; p.protectUntil = this.time + this.mode.protect; p.firedSinceSpawn = false;
     this.applyLoadout(p);
+    p.infAmmo = this.mode.practice;
     p.brain?.onSpawn(this, p);
     p.plantT = 0; p.defuseT = 0; p.flashEnd = 0; p.dmgFrom.clear(); p.burnAcc = 0;
     p.scope = 0; p.rescope = 0; p.reloadT = 0; p.throwT = 0; p.recoilIdx = 0; p.shotInacc = 0; p.nextFireT = 0; p.deployT = 0;
@@ -499,6 +501,17 @@ export class Match {
     return null;
   }
 
+  /** Treino: liga/desliga o voo livre. */
+  toggleNoclip(id: number) {
+    const p = this.players.get(id);
+    if (!p || p.isBot) return;
+    if (!this.mode.practice) { this.toPlayer(p, { e: 'msg', text: 'Voo livre só no modo Treino' }); return; }
+    if (!p.alive) return;
+    p.noclip = !p.noclip;
+    p.vel = { x: 0, y: 0, z: 0 };
+    this.toPlayer(p, { e: 'msg', text: p.noclip ? 'Voo livre ligado (Espaço sobe, Ctrl desce)' : 'Voo livre desligado' });
+  }
+
   castVote(id: number, yes: unknown) {
     const v = this.vote, p = this.players.get(id);
     if (!v || !p || p.team !== v.team || p.isBot || p.id === v.target || typeof yes !== 'boolean') return;
@@ -548,7 +561,7 @@ export class Match {
 
   /** AFK: avisa com 70 s parado e tira da partida com 100 s (só quando há quem expulse: online). */
   private checkIdle(p: ServerPlayer, cmd: Cmd) {
-    if (p.isBot || p.away) return;
+    if (p.isBot || p.away || this.mode.practice) return;
     const moved = cmd.mx !== 0 || cmd.mz !== 0 || (cmd.btn & ~BTN_WALK) !== 0 || Math.abs(cmd.yaw - p.lastCmd.yaw) > 1e-3 || Math.abs(cmd.pitch - p.lastCmd.pitch) > 1e-3;
     if (moved) { p.idleT = 0; p.afkWarned = false; return; }
     if (this.phase !== 'live' || !p.alive) return;
@@ -758,6 +771,7 @@ export class Match {
 
   canBuy(p: ServerPlayer) {
     if (this.phase === 'over') return false;
+    if (this.mode.practice) return p.alive;
     // Retomada: a "loja" é a escolha de carta no congelamento
     if (this.mode.retake) return p.alive && this.phase === 'freeze' && p.cardOffer.length > 1;
     if (this.mode.buy === 'none') return false;
@@ -788,7 +802,7 @@ export class Match {
       this.toPlayer(p, { e: 'buy', ok: true, item });
       return true;
     }
-    const price = free ? 0 : priceFor(item, p.team, p.armor, p.helmet);
+    const price = free || this.mode.practice ? 0 : priceFor(item, p.team, p.armor, p.helmet);
     if (p.money < price) return fail('Dinheiro insuficiente');
     if (item === 'vest') { if (p.armor >= 100) return fail('Colete já está completo'); p.armor = 100; }
     else if (item === 'vesthelm') { if (p.armor >= 100 && p.helmet) return fail('Já equipado'); p.armor = 100; p.helmet = true; }
@@ -834,14 +848,18 @@ export class Match {
       this.roundElapsed += DT;
       if (this.mode.respawn) {
         for (const p of this.players.values()) {
-          if (!p.alive && p.respawnAt > 0 && this.time >= p.respawnAt) { this.giveDefaults(p, true); this.spawn(p); }
+          if (!p.alive && p.respawnAt > 0 && this.time >= p.respawnAt) { this.giveDefaults(p, !this.mode.practice); this.spawn(p); }
         }
         if (this.mode.id === 'deathmatch') this.stepDmBonus();
       }
     }
 
     for (const p of this.players.values()) {
-      if (p.brain) {
+      if (p.brain && this.mode.practice && p.isBot) {
+        // Treino: bots ficam parados como alvo (olhando para onde nasceram)
+        const c = emptyCmd(p.lastSeq + 1); c.yaw = p.yaw; c.btn = (this.tickN >> 8) % 4 === 1 ? BTN_CROUCH : 0;
+        this.processCmd(p, c);
+      } else if (p.brain) {
         const seq = p.lastSeq;
         this.processCmd(p, p.brain.think(this, p));
         // humano ausente: o bot não pode bagunçar o ack que o cliente usa ao reconectar
@@ -1151,7 +1169,7 @@ export class Match {
     if (this.mode.respawn) {
       // sem drop de armas nos modos com renascimento
       if (v.inv.c4) this.dropWeapon(v, 'c4');
-      v.inv.primary = null; v.inv.secondary = null; v.inv.nades = emptyNades(); v.inv.zeus = 0;
+      if (!this.mode.practice) { v.inv.primary = null; v.inv.secondary = null; v.inv.nades = emptyNades(); v.inv.zeus = 0; }
       v.respawnAt = this.time + this.mode.respawnDelay;
     } else this.dropAll(v);
     let arWin = false;

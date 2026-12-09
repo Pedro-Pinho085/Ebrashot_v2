@@ -35,6 +35,7 @@ export interface Connection {
   /** Abre uma votação do time. */
   callVote(kind: VoteKind, target?: number): void;
   castVote(yes: boolean): void;
+  noclip(): void;
   /** Chamado a cada tick de simulação do cliente (64 Hz). */
   tick(): void;
   close(): void;
@@ -272,6 +273,7 @@ export class WsConnection implements Connection {
   radio(i: number) { this.send({ t: 'radio', i }); }
   callVote(kind: VoteKind, target?: number) { this.send({ t: 'vote', kind, target }); }
   castVote(yes: boolean) { this.send({ t: 'voteCast', yes }); }
+  noclip() { this.send({ t: 'noclip' }); }
   tick() {
     this.tickN++;
     if (this.out.length && (this.tickN % 2 === 0 || this.out.length > 3)) {

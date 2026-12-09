@@ -195,7 +195,8 @@ export type ClientMsg =
   /** abre uma votação do time */
   | { t: 'vote'; kind: VoteKind; target?: number }
   /** vota sim/não na votação aberta */
-  | { t: 'voteCast'; yes: boolean };
+  | { t: 'voteCast'; yes: boolean }
+  | { t: 'noclip' };
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }

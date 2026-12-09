@@ -158,7 +158,7 @@ export class Input {
   }
 
   /** Alguma tecla da ação está apertada? */
-  private down(a: Action) { for (const k of this.binds[a]) if (this.keys.has(k)) return true; return false; }
+  down(a: Action) { for (const k of this.binds[a]) if (this.keys.has(k)) return true; return false; }
 
   /** Solta tudo (ex.: ao abrir o chat). */
   clearKeys() { this.keys.clear(); }

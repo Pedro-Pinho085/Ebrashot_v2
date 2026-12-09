@@ -41,6 +41,7 @@ export class LocalConnection implements Connection {
     if (err && me) this.match.toPlayer(me, { e: 'msg', text: err });
   }
   castVote(yes: boolean) { this.match.castVote(this.meId, yes); }
+  noclip() { this.match.toggleNoclip(this.meId); }
   tick() {
     this.match.tick();
     this.onSnapshot(this.match.snapshotFor(this.meId));

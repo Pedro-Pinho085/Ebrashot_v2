@@ -606,6 +606,10 @@ export function attachGameServer(http: Server) {
           if (client && client.room.match && client.playerId) client.room.match.castVote(client.playerId, msg.yes);
           break;
 
+        case 'noclip':
+          if (client && client.room.match && client.playerId) client.room.match.toggleNoclip(client.playerId);
+          break;
+
         case 'ping': {
           // o ping do placar e da lag compensation é medido pelo servidor (ws.ping abaixo), não informado pelo cliente
           send(ws, { t: 'pong', ts: msg.ts });

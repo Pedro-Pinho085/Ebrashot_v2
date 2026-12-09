@@ -3,7 +3,7 @@
 //      npm run sim -- all          (todos os modos em todos os mapas, partidas curtas)
 import { MAP_LIST, type MapId } from '../src/shared/maps';
 import { Match } from '../src/shared/match';
-import { MODE_LIST, type ModeId } from '../src/shared/modes';
+import { MODES, MODE_LIST, type ModeId } from '../src/shared/modes';
 import type { GameEvent } from '../src/shared/protocol';
 
 function run(mode: ModeId, map: MapId, rounds: number, diff: number, verbose: boolean) {
@@ -33,7 +33,7 @@ function run(mode: ModeId, map: MapId, rounds: number, diff: number, verbose: bo
 const a = process.argv.slice(2);
 if (a[0] === 'all') {
   let bad = 0;
-  for (const mode of MODE_LIST) for (const { id } of MAP_LIST) {
+  for (const mode of MODE_LIST.filter((m) => !MODES[m].practice)) for (const { id } of MAP_LIST) {
     const r = run(mode, id, mode === 'competitive' ? 6 : 6, 2, false);
     const ok = r.done && r.kills > 0 && (!['competitive', 'casual'].includes(mode) || r.plants > 0) && (mode !== 'retakes' || Object.keys(r.reasons).length > 0);
     if (!ok) bad++;

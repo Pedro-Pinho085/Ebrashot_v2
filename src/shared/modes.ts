@@ -1,6 +1,6 @@
 import type { WeaponId } from './weapons';
 
-export type ModeId = 'competitive' | 'casual' | 'wingman' | 'deathmatch' | 'armsrace' | 'retakes';
+export type ModeId = 'competitive' | 'casual' | 'wingman' | 'deathmatch' | 'armsrace' | 'retakes' | 'practice';
 
 export interface ModeDef {
   id: ModeId;
@@ -40,12 +40,14 @@ export interface ModeDef {
   overtime: number;
   /** dinheiro de cada jogador no começo de um bloco de prorrogação */
   otMoney: number;
+  /** Treino: dinheiro e munição infinitos, compra em qualquer lugar, noclip e bots parados */
+  practice: boolean;
 }
 
 const base: Omit<ModeDef, 'id' | 'name' | 'desc'> = {
   tSize: null, ctSize: null, maxRounds: 24, freeze: 8, roundTime: 115, buyTime: 20, startMoney: 800, maxMoney: 16000,
   bomb: true, retake: false, respawn: false, respawnDelay: 0, ffa: false, timeLimit: 0, halftime: true,
-  freeArmor: false, freeKit: false, sites: ['A', 'B'], buy: 'econ', protect: 0, killRewardMul: 1, overtime: 0, otMoney: 0,
+  freeArmor: false, freeKit: false, sites: ['A', 'B'], buy: 'econ', protect: 0, killRewardMul: 1, overtime: 0, otMoney: 0, practice: false,
 };
 
 export const MODES: Record<ModeId, ModeDef> = {
@@ -78,9 +80,14 @@ export const MODES: Record<ModeId, ModeDef> = {
     retake: true,
     desc: 'A C4 já está plantada. 4 CT retomam o bombsite contra 3 TR. No congelamento, escolha sua carta de equipamento (B): pistolas no início, rifles a partir do 4º round.',
   },
+  practice: {
+    ...base, id: 'practice', name: 'Treino', bomb: false, respawn: true, respawnDelay: 1, timeLimit: 3 * 3600, halftime: false,
+    freeze: 1, maxRounds: 1, startMoney: 16000, freeArmor: true, practice: true,
+    desc: 'Sem pressão: dinheiro e munição infinitos, loja em qualquer lugar, granadas que voltam para a mão com prévia da trajetória, voo livre (V) e bots parados como alvo.',
+  },
 };
 
-export const MODE_LIST: ModeId[] = ['competitive', 'casual', 'wingman', 'deathmatch', 'armsrace', 'retakes'];
+export const MODE_LIST: ModeId[] = ['competitive', 'casual', 'wingman', 'deathmatch', 'armsrace', 'retakes', 'practice'];
 
 export const isModeId = (v: unknown): v is ModeId => typeof v === 'string' && v in MODES;
 

@@ -56,6 +56,8 @@ export interface PlayerState {
   burst: number;
   /** modo Treino: voa e atravessa paredes */
   noclip: boolean;
+  /** modo Treino: reserva e granadas não acabam */
+  infAmmo?: boolean;
   /** está numa escada */
   ladder: boolean;
 }
@@ -121,6 +123,18 @@ export function extractPlayerState(p: PlayerState): PlayerState {
 export const heightFor = (duck: number) => lerp(STAND_HEIGHT, CROUCH_HEIGHT, duck);
 export const eyeHeight = (duck: number) => lerp(EYE_STAND, EYE_CROUCH, duck);
 export const eyePos = (p: PlayerState): V3 => ({ x: p.pos.x, y: p.pos.y + eyeHeight(p.duck), z: p.pos.z });
+
+/** Origem e velocidade de uma granada lançada agora (usado também na prévia de trajetória do Treino). */
+export function throwParams(p: PlayerState, strength: number): { origin: V3; vel: V3 } {
+  const ang = p.pitch + ((90 * DEG - Math.abs(p.pitch)) * 10) / 90;
+  const d = dirFromAngles(p.yaw, clamp(ang, -89 * DEG, 89 * DEG));
+  const sp = strength >= 1 ? 17.5 : 8;
+  const e = eyePos(p);
+  return {
+    origin: { x: e.x + d.x * 0.3, y: e.y - 0.05 + d.y * 0.3, z: e.z + d.z * 0.3 },
+    vel: { x: d.x * sp + p.vel.x, y: d.y * sp + p.vel.y * 0.5, z: d.z * sp + p.vel.z },
+  };
+}
 
 export function hasWeapon(p: PlayerState, id: WeaponId): boolean {
   if (id === 'knife') return true;
@@ -351,7 +365,7 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
     p.reloadT -= DT;
     if (p.reloadT <= 0) {
       p.reloadT = 0;
-      if (slot) { const n = Math.min(def.mag - slot.mag, slot.res); slot.mag += n; slot.res -= n; }
+      if (slot) { const n = Math.min(def.mag - slot.mag, slot.res); slot.mag += n; if (!p.infAmmo) slot.res -= n; }
     }
   }
   if (p.rescope && p.nextFireT <= 0 && p.reloadT <= 0) { p.scope = p.rescope; p.rescope = 0; }
@@ -382,16 +396,8 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
         p.throwT = 0;
         const g = p.weapon as GrenadeId;
         if (p.inv.nades[g] > 0) {
-          p.inv.nades[g]--;
-          const ang = p.pitch + ((90 * DEG - Math.abs(p.pitch)) * 10) / 90;
-          const d = dirFromAngles(p.yaw, clamp(ang, -89 * DEG, 89 * DEG));
-          const sp = p.throwStrength >= 1 ? 17.5 : 8;
-          const e = eyePos(p);
-          emit?.({
-            type: 'throw', g,
-            origin: { x: e.x + d.x * 0.3, y: e.y - 0.05 + d.y * 0.3, z: e.z + d.z * 0.3 },
-            vel: { x: d.x * sp + p.vel.x, y: d.y * sp + p.vel.y * 0.5, z: d.z * sp + p.vel.z },
-          });
+          if (!p.infAmmo) p.inv.nades[g]--;
+          emit?.({ type: 'throw', g, ...throwParams(p, p.throwStrength) });
           const next = p.inv.nades[g] > 0 ? g : GRENADES.find((x) => p.inv.nades[x] > 0);
           switchWeapon(p, next ?? (hasWeapon(p, p.lastWeapon) ? p.lastWeapon : bestWeapon(p)));
           p.deployT = 0.4;
