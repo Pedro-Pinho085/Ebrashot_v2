@@ -328,6 +328,10 @@ export class GameAudio {
         this.burst(d, 'bandpass', rnd(450, 650), 2.5, 0.55 * v, 0.001, 0.08);
         this.burst(d, 'highpass', 2500, 0.7, 0.25 * v, 0.0005, 0.03);
         break;
+      case 'glass':
+        this.burst(d, 'highpass', 4500, 1.2, 0.4 * v, 0.0005, 0.03);
+        this.ring(d, rnd(3500, 5000), 0.08 * v, 0.15);
+        break;
       case 'metal':
         this.burst(d, 'highpass', 3000, 0.8, 0.35 * v, 0.0005, 0.02);
         this.ring(d, rnd(1500, 2400), 0.22 * v, 0.35);
@@ -339,6 +343,27 @@ export class GameAudio {
         for (let i = 0; i < 3; i++) this.burst(d, 'bandpass', rnd(3000, 6000), 3, 0.06 * v, 0.0005, 0.015, undefined, rnd(0.02, 0.12));
         if (Math.random() < 0.18) this.ricochet(d);
     }
+  }
+
+  /** Vidraça quebrando: estalo + chuva de cacos. */
+  glassBreak(pos: V3) {
+    const d = this.out(pos, 1.2, 60, 0.3, 1);
+    if (!d) return;
+    this.burst(d, 'highpass', 2500, 0.7, 0.7, 0.0005, 0.06);
+    for (let i = 0; i < 14; i++) {
+      const f = rnd(3000, 7500);
+      this.ring(d, f, rnd(0.03, 0.07), rnd(0.05, 0.14), rnd(0.02, 0.6));
+    }
+    this.burst(d, 'bandpass', 5000, 1.5, 0.25, 0.01, 0.5, undefined, 0.05);
+  }
+
+  /** Porta de madeira abrindo/fechando. */
+  door(open: boolean, pos: V3) {
+    const d = this.out(pos, 0.7, 35, 0.25, 0);
+    if (!d) return;
+    this.tone(d, 'sawtooth', open ? 180 : 140, open ? 260 : 90, 0.05, 0.35, 0, 0.05);
+    if (!open) this.burst(d, 'bandpass', rnd(350, 500), 2, 0.6, 0.001, 0.09, undefined, 0.3);
+    else this.burst(d, 'bandpass', 600, 3, 0.2, 0.001, 0.05);
   }
 
   private ricochet(d: AudioNode) {

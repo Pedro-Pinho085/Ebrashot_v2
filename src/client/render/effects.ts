@@ -19,7 +19,7 @@ interface FireFx { id: number; group: THREE.Group; flames: THREE.Sprite[]; scorc
 
 const MAT_PARTICLE: Record<Mat, number> = {
   sand: 0xcfae78, stone: 0xb7a27c, wood: 0x8a5a2e, metal: 0xffd27a, tile: 0xcbb592, plaster: 0xe5d4ae, brick: 0xa86a48,
-  snow: 0xf2f6fa, concrete: 0xa3a39e, grass: 0x6f7a4a,
+  snow: 0xf2f6fa, concrete: 0xa3a39e, grass: 0x6f7a4a, glass: 0xdaf3fb,
 };
 
 /** Efeitos com object pooling: traçantes, decals, partículas, flashes, explosões, fumaça e fogo. */
@@ -168,6 +168,16 @@ export class Effects {
     this.decal(p, n);
     this.burst(p, n, MAT_PARTICLE[m], m === 'metal' ? 6 : 5, m === 'metal' ? 5 : 2.5, 0.035, 0.45, 9, 1.2);
     if (m === 'metal') this.burst(p, n, 0xfff0a0, 3, 7, 0.02, 0.2, 4, 1.5);
+  }
+
+  /** Vidraça estilhaçando: cacos caindo pela área toda do vidro. */
+  shatter(b: { min: V3; max: V3 }, hit: V3) {
+    const thinX = b.max.x - b.min.x < b.max.z - b.min.z;
+    for (let i = 0; i < 8; i++) {
+      const q = { x: b.min.x + Math.random() * (b.max.x - b.min.x), y: b.min.y + Math.random() * (b.max.y - b.min.y), z: b.min.z + Math.random() * (b.max.z - b.min.z) };
+      this.burst(q, thinX ? { x: Math.sign(hit.x - q.x) || 1, y: 0, z: 0 } : { x: 0, y: 0, z: Math.sign(hit.z - q.z) || 1 }, 0xdaf3fb, 4, 1.5, 0.04, 0.9, 9, 1.6);
+    }
+    this.burst(hit, { x: 0, y: 1, z: 0 }, 0xffffff, 10, 3, 0.03, 0.6, 9, 2);
   }
 
   bloodFx(p: V3, dir: V3, head: boolean) {

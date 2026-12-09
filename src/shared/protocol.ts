@@ -105,7 +105,10 @@ export type GameEvent =
   /** votação do time em andamento (vai para o time a cada voto) */
   | { e: 'vote'; kind: VoteKind; by: number; target: number; yes: number; no: number; need: number; voters: number; left: number }
   | { e: 'voteEnd'; kind: VoteKind; pass: boolean; target: number }
-  | { e: 'leave'; id: number; name: string };
+  | { e: 'leave'; id: number; name: string }
+  /** porta aberta/fechada (som) e vidro quebrado (som + cacos) */
+  | { e: 'door'; i: number; open: boolean }
+  | { e: 'glass'; i: number; p: V3 };
 
 export interface Snapshot {
   tick: number;
@@ -120,6 +123,8 @@ export interface Snapshot {
   it: ItemNet[];
   bomb: BombNet;
   round: RoundNet;
+  /** portas abertas e vidros quebrados (índices em MapData.doors / MapData.glass) */
+  dyn: { d: number[]; g: number[] };
   ev: GameEvent[];
 }
 

@@ -1,7 +1,7 @@
 import type { V3 } from './math';
 import { v3 } from './math';
 
-export type Mat = 'sand' | 'stone' | 'wood' | 'metal' | 'tile' | 'plaster' | 'brick' | 'snow' | 'concrete' | 'grass';
+export type Mat = 'sand' | 'stone' | 'wood' | 'metal' | 'tile' | 'plaster' | 'brick' | 'snow' | 'concrete' | 'grass' | 'glass';
 
 export interface Box {
   min: V3;
@@ -10,7 +10,16 @@ export interface Box {
   color: number;
   /** false: colisor invisível (ex.: borda) */
   vis: boolean;
+  /** índice em MapData.doors (porta que abre com E) */
+  door?: number;
+  /** índice em MapData.glass (vidro que quebra com tiro) */
+  glass?: number;
 }
+
+/** Porta: a caixa some da colisão quando aberta; o cliente gira a folha em torno da dobradiça. */
+export interface DoorDef { box: Box; center: V3; /** eixo da folha (x: larga em x) */ axis: 'x' | 'z' }
+/** Escada: volume vertical encostado numa parede; n aponta para fora da parede. */
+export interface Ladder { min: V3; max: V3; n: { x: number; z: number } }
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
 
@@ -59,16 +68,19 @@ export interface MapData {
   ceilings: Rect[];
   theme: MapTheme;
   signs: SignDecal[];
+  doors: DoorDef[];
+  glass: Box[];
+  ladders: Ladder[];
 }
 
 /** Resistência por metro para penetração de bala. */
 export const MAT_RESIST: Record<Mat, number> = {
-  sand: 2.2, stone: 2.6, wood: 0.9, metal: 3.2, tile: 2.6, plaster: 1.1, brick: 2.4, snow: 2.0, concrete: 2.8, grass: 2.2,
+  sand: 2.2, stone: 2.6, wood: 0.9, metal: 3.2, tile: 2.6, plaster: 1.1, brick: 2.4, snow: 2.0, concrete: 2.8, grass: 2.2, glass: 0.2,
 };
 
 export const MAT_COLOR: Record<Mat, number> = {
   sand: 0xd9b97c, stone: 0xb9a47e, wood: 0x9a6a3a, metal: 0x6f7c84, tile: 0xc8b28a, plaster: 0xe2cfa6, brick: 0xb2734c,
-  snow: 0xeef3f7, concrete: 0x9a9a96, grass: 0x6f8a4a,
+  snow: 0xeef3f7, concrete: 0x9a9a96, grass: 0x6f8a4a, glass: 0xbfe3ee,
 };
 
 export const R = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
@@ -96,6 +108,12 @@ export interface MapBuilder {
   platform(r: Rect, h: number, stairs: 'n' | 's' | 'e' | 'w' | 'none', mat: Mat, color?: number): void;
   /** coluna quadrada */
   pillar(x: number, z: number, s: number, h: number, mat: Mat, color?: number): void;
+  /** porta fina que abre/fecha com E (x0..x1 ou z0..z1 deve ter ~0.2 m de espessura) */
+  door(x0: number, z0: number, x1: number, z1: number, h: number, mat?: Mat, color?: number): void;
+  /** vidraça que quebra com tiro */
+  glass(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void;
+  /** escada na face de uma parede: (x0,z0)-(x1,z1) é a faixa no chão em frente à parede, n a normal da parede */
+  ladder(x0: number, z0: number, x1: number, z1: number, h: number, n: { x: number; z: number }): void;
 }
 
 export interface MapSpec {
@@ -126,6 +144,9 @@ export function buildFromSpec(spec: MapSpec): MapData {
   const boxes: Box[] = [];
   const ceilings: Rect[] = [];
   const floors: FloorPatch[] = [...spec.floors];
+  const doors: DoorDef[] = [];
+  const glass: Box[] = [];
+  const ladders: Ladder[] = [];
   const add = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Mat, color?: number, vis = true) => {
     boxes.push({ min: v3(x0, y0, z0), max: v3(x1, y1, z1), mat, color: color ?? MAT_COLOR[mat], vis });
   };
@@ -200,6 +221,21 @@ export function buildFromSpec(spec: MapSpec): MapData {
       }
     },
     pillar: (x, z, s, h, mat, color) => add(x - s / 2, 0, z - s / 2, x + s / 2, h, z + s / 2, mat, color),
+    door: (x0, z0, x1, z1, h, mat = 'wood', color = 0x7a5230) => {
+      add(x0, 0, z0, x1, h, z1, mat, color);
+      const box = boxes[boxes.length - 1];
+      box.door = doors.length;
+      doors.push({ box, center: v3((x0 + x1) / 2, h / 2, (z0 + z1) / 2), axis: x1 - x0 >= z1 - z0 ? 'x' : 'z' });
+    },
+    glass: (x0, y0, z0, x1, y1, z1) => {
+      add(x0, y0, z0, x1, y1, z1, 'glass');
+      const box = boxes[boxes.length - 1];
+      box.glass = glass.length;
+      glass.push(box);
+    },
+    ladder: (x0, z0, x1, z1, h, n) => {
+      ladders.push({ min: v3(x0, 0, z0), max: v3(x1, h + 0.7, z1), n });
+    },
   };
   spec.extra?.(builder);
 
@@ -229,5 +265,6 @@ export function buildFromSpec(spec: MapSpec): MapData {
     ceilings,
     theme: spec.theme,
     signs: spec.signs ?? [],
+    doors, glass, ladders,
   };
 }

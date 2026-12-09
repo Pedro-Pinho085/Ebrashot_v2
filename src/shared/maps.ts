@@ -64,6 +64,17 @@ const SAHEL: MapSpec = {
     b.box(-20.2, 0, -2, -19.8, 3.4, 0, 'plaster', 0xdcc8a0);
     b.box(-20.2, 0, 2.6, -19.8, 3.4, 4, 'plaster', 0xdcc8a0);
     b.box(-20.3, 2.6, -2, -19.7, 3.4, 4, 'plaster', 0xdcc8a0);
+    // porta de madeira no corredor do meio para o B (abre com E)
+    b.door(-20.1, 0, -19.9, 2.6, 2.6);
+    // vitrines nos dois "longs": mureta + vidro que quebra com tiro (dá para passar pelo lado)
+    for (const [x0, x1] of [[34, 40], [-40, -34]]) {
+      b.box(x0, 0, -0.2, x1, 1.0, 0.2, 'wood', 0x7f5a34);
+      b.glass(x0, 1.0, -0.06, x1, 2.4, 0.06);
+      b.box(x0, 2.4, -0.2, x1, 2.8, 0.2, 'wood', 0x7f5a34);
+    }
+    // escadas para cima do contêiner do A long e do contêiner do B
+    b.ladder(44, 21.6, 45, 22, 2.6, { x: 0, z: -1 });
+    b.ladder(-45.5, -36, -44.5, -35.6, 2.4, { x: 0, z: 1 });
     b.ceiling(R(-46, 8, -34, 32), 3.4, 'stone', 0x8d7b5e);
     b.box(34, 3.6, 42, 46, 4.6, 44, 'brick', 0xa8694a);
     b.box(-46, 3.6, 42, -34, 4.6, 44, 'brick', 0xa8694a);
@@ -116,10 +127,12 @@ const PORTO: MapSpec = {
     b.crate(-40, -20, 1.2); b.crate(-40, 22, 1.2); b.crate(8, -38, 1); b.crate(8, 38, 1);
     // bombsite A
     b.block(20, -36, 26, -33, 2.6, 'metal', blue);
+    b.ladder(22.5, -33, 23.5, -32.6, 2.6, { x: 0, z: 1 });
     b.block(30, -27, 33, -21, 2.6, 'metal', yellow);
     b.crate(23, -25, 1.2); b.crate(24.2, -25, 1.2); b.crate(23.6, -25, 1.1, 1.2); b.crate(35, -38, 1);
     // bombsite B
     b.block(22, 30, 28, 33, 2.6, 'metal', red);
+    b.ladder(24.5, 29.6, 25.5, 30, 2.6, { x: 0, z: -1 });
     b.block(31, 21, 34, 27, 2.6, 'metal', green);
     b.crate(19, 37, 1.2); b.crate(20.2, 37, 1.2); b.crate(27, 23, 1);
     // spawns
@@ -175,6 +188,11 @@ const VILA: MapSpec = {
     // ruas
     b.crate(2.6, 18, 1); b.crate(-2.6, -18, 1); b.crate(17, 24, 1); b.crate(-17, 16, 1);
     b.crate(21, -20, 1); b.crate(-21, -14, 1);
+    // portal com porta entre a praça e o bombsite A (abre com E)
+    b.box(12.9, 0, -4, 13.1, 3.2, -2.5, 'plaster', 0xe4dccb);
+    b.box(12.9, 0, 0.5, 13.1, 3.2, 2, 'plaster', 0xe4dccb);
+    b.box(12.9, 2.6, -2.5, 13.1, 3.2, 0.5, 'plaster', 0xe4dccb);
+    b.door(12.9, -2.5, 13.1, 0.5, 2.6);
   },
 };
 
@@ -358,9 +376,12 @@ export function buildMap(id: MapId = 'sahel'): MapData {
 }
 
 /** Gera (uma vez) a malha de navegação dos bots para o mapa. */
-export function ensureNav(map: MapData, world?: World) {
+export function ensureNav(map: MapData, _world?: World) {
   const id = map.id as MapId;
   if (navDone.has(id) && map.nav.nodes.length) return;
-  generateNav(map, world ?? new World(map));
+  // navegação gerada com as portas abertas (os bots abrem as portas ao passar)
+  const w = new World(map);
+  for (const d of map.doors) w.off.add(d.box);
+  generateNav(map, w);
   navDone.add(id);
 }

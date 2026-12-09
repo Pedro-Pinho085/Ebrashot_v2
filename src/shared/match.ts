@@ -18,7 +18,7 @@ import {
 } from './player';
 import type { DmgRow, GameEvent, MatchStat, Phase, PlayerNet, RoundHist, Snapshot, VoteKind } from './protocol';
 import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, emptyNades, priceFor, shotSound } from './weapons';
-import { World, resistOf } from './world';
+import { World, rayBox, resistOf } from './world';
 
 export interface ServerPlayer extends PlayerState {
   name: string;
@@ -501,6 +501,56 @@ export class Match {
     return null;
   }
 
+  // ------------------------------------------------------------ portas e vidros
+  private setDoor(i: number, open: boolean) {
+    const d = this.map.doors[i];
+    if (!d || this.world.off.has(d.box) === open) return;
+    if (open) this.world.off.add(d.box); else this.world.off.delete(d.box);
+    this.broadcast({ e: 'door', i, open });
+  }
+
+  /** E olhando para uma porta a até 2.3 m: abre/fecha (não fecha em cima de ninguém). */
+  private useDoor(p: ServerPlayer, cmd: Cmd) {
+    if (!this.map.doors.length) return;
+    const e = eyePos(p), dir = dirFromAngles(cmd.yaw, clamp(cmd.pitch, -1.55, 1.55));
+    let best = -1, bt = 2.3;
+    this.map.doors.forEach((d, i) => { const h = rayBox(e, dir, d.box); if (h && h.tIn >= 0 && h.tIn < bt) { bt = h.tIn; best = i; } });
+    if (best < 0) return;
+    const d = this.map.doors[best];
+    const wall = this.world.raycast(e, dir, bt);
+    if (wall && wall.box !== d.box && wall.t < bt - 0.05) return;
+    const open = this.world.off.has(d.box);
+    if (open && this.blockedByPlayer(d.box)) return;
+    this.setDoor(best, !open);
+  }
+
+  private blockedByPlayer(b: { min: V3; max: V3 }) {
+    const r = 0.4;
+    for (const o of this.players.values()) {
+      if (!o.alive) continue;
+      if (o.pos.x + r > b.min.x && o.pos.x - r < b.max.x && o.pos.z + r > b.min.z && o.pos.z - r < b.max.z && o.pos.y < b.max.y && o.pos.y + 1.8 > b.min.y) return true;
+    }
+    return false;
+  }
+
+  /** Bots abrem a porta fechada quando chegam perto dela. */
+  private botDoors() {
+    this.map.doors.forEach((d, i) => {
+      if (this.world.off.has(d.box)) return;
+      for (const p of this.players.values()) {
+        if (!p.alive || !p.brain) continue;
+        if (Math.hypot(p.pos.x - d.center.x, p.pos.z - d.center.z) < 1.5 && Math.abs(p.pos.y - d.box.min.y) < 1.5) { this.setDoor(i, true); return; }
+      }
+    });
+  }
+
+  private breakGlass(i: number, at: V3) {
+    const g = this.map.glass[i];
+    if (!g || this.world.off.has(g)) return;
+    this.world.off.add(g);
+    this.broadcast({ e: 'glass', i, p: { x: r2(at.x), y: r2(at.y), z: r2(at.z) } });
+  }
+
   /** Treino: liga/desliga o voo livre. */
   toggleNoclip(id: number) {
     const p = this.players.get(id);
@@ -598,6 +648,7 @@ export class Match {
       this.bomb = { st: 'planted', pos: { x: n.x, y: n.y, z: n.z }, site: this.plan.site, left: BOMB_TIMER, carrier: 0, defuser: 0, itemId: 0 };
     }
     this.roundDmg.clear(); this.firstKillDone = false; this.objectiveBy = 0;
+    this.world.off.clear(); // portas fechadas e vidros novos a cada round
     let ctKits = 0;
     for (const p of this.players.values()) {
       p.roundKills = 0; p.flashedBy = 0; p.flashedUntil = 0;
@@ -854,6 +905,7 @@ export class Match {
       }
     }
 
+    if (this.map.doors.length && this.tickN % 8 === 0) this.botDoors();
     for (const p of this.players.values()) {
       if (p.brain && this.mode.practice && p.isBot) {
         // Treino: bots ficam parados como alvo (olhando para onde nasceram)
@@ -932,6 +984,7 @@ export class Match {
     p.lastCmd = cmd;
     const pressed = cmd.btn & ~p.prevBtn;
     if (!p.alive) { p.yaw = cmd.yaw; p.pitch = cmd.pitch; p.prevBtn = cmd.btn; return; }
+    if (pressed & BTN_USE) this.useDoor(p, cmd);
     this.bombInteraction(p, cmd);
     stepPlayer(p, cmd, this.world, (i) => this.handleIntent(p, i, cmd));
     if ((pressed & BTN_DROP) && this.phase !== 'over') this.dropCurrent(p);
@@ -1074,6 +1127,7 @@ export class Match {
         const s = segs[si++];
         const isBound = !s.box.vis && s.box.min.y >= 0;
         const ip = at(s.tIn);
+        if (s.box.glass !== undefined) { this.breakGlass(s.box.glass, ip); dmg *= 0.95; continue; }
         if (!isBound) this.broadcast({ e: 'impact', p: ip, n: s.normal, m: s.box.vis ? s.box.mat : this.world.floorMaterial(ip), id: p.id });
         const cost = (s.tOut - s.tIn) * resistOf(s.box);
         if (isBound || !s.box.vis || cost >= power || pen >= 3) { endT = s.tIn; stopped = true; return; }
@@ -1495,6 +1549,10 @@ export class Match {
       sm: this.smokes.map((s) => ({ id: s.id, x: r2(s.pos.x), y: r2(s.pos.y), z: r2(s.pos.z), age: r2(s.age), life: s.life, cl: r2(s.clear) })),
       fi: this.fires.map((f) => ({ id: f.id, x: r2(f.pos.x), y: r2(f.pos.y), z: r2(f.pos.z), r: f.r, age: r2(f.age), life: f.life })),
       it: this.items.map((i) => ({ id: i.id, w: i.w, x: r2(i.pos.x), y: r2(i.pos.y), z: r2(i.pos.z), yw: r2(i.yaw) })),
+      dyn: {
+        d: this.map.doors.flatMap((d, i) => (this.world.off.has(d.box) ? [i] : [])),
+        g: this.map.glass.flatMap((g, i) => (this.world.off.has(g) ? [i] : [])),
+      },
       bomb: showBomb
         ? { st: b.st, x: r2(b.pos.x), y: r2(b.pos.y), z: r2(b.pos.z), site: b.site, left: r2(b.left), carrier: b.carrier, defuser: b.defuser }
         : { st: b.st === 'none' ? 'none' : 'carried', x: 0, y: 0, z: 0, site: '', left: 0, carrier: 0, defuser: 0 },

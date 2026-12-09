@@ -24,6 +24,44 @@ function colorize(g: THREE.BufferGeometry, base: number, minY: number, maxY: num
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
 }
 
+/** Portas (pivô na dobradiça) e vidraças: malhas separadas porque mudam durante a partida. */
+export function buildDynamicMeshes(map: MapData) {
+  const group = new THREE.Group();
+  const doors: THREE.Object3D[] = [];
+  const glass: THREE.Mesh[] = [];
+  const doorMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  for (const d of map.doors) {
+    const b = d.box;
+    const w = b.max.x - b.min.x, h = b.max.y - b.min.y, dd = b.max.z - b.min.z;
+    const g = new THREE.BoxGeometry(w, h, dd);
+    colorize(g, b.color, b.min.y, b.max.y, false, 0);
+    const mesh = new THREE.Mesh(g, doorMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    // pivô na ponta mínima do eixo largo
+    const pivot = new THREE.Group();
+    if (d.axis === 'x') { pivot.position.set(b.min.x, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2); mesh.position.set(w / 2, 0, 0); }
+    else { pivot.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z); mesh.position.set(0, 0, dd / 2); }
+    // maçaneta
+    const knob = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), new THREE.MeshLambertMaterial({ color: 0xc9a54a }));
+    if (d.axis === 'x') knob.position.set(w - 0.15, -0.1 + (1.0 - h / 2), 0); else knob.position.set(0, -0.1 + (1.0 - h / 2), dd - 0.15);
+    knob.scale.set(d.axis === 'x' ? 1 : 3.2, 1, d.axis === 'x' ? 3.2 : 1);
+    mesh.add(knob);
+    pivot.add(mesh);
+    pivot.userData.open = 0;
+    group.add(pivot);
+    doors.push(pivot);
+  }
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0xbfe3ee, transparent: true, opacity: 0.32, depthWrite: false });
+  for (const b of map.glass) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z), glassMat);
+    m.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
+    m.renderOrder = 2;
+    group.add(m);
+    glass.push(m);
+  }
+  return { group, doors, glass };
+}
+
 /** Gera a malha estática do mapa: tudo mesclado em poucos draw calls. */
 export function buildMapMesh(map: MapData): THREE.Group {
   const group = new THREE.Group();
@@ -33,7 +71,7 @@ export function buildMapMesh(map: MapData): THREE.Group {
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
   for (const b of map.boxes) {
-    if (!b.vis) continue;
+    if (!b.vis || b.door !== undefined || b.glass !== undefined) continue;
     const w = b.max.x - b.min.x, h = b.max.y - b.min.y, d = b.max.z - b.min.z;
     // faces longas subdivididas (evita artefatos de precisão perto do near plane em GPUs móveis)
     const g = new THREE.BoxGeometry(w, h, d, Math.max(1, Math.ceil(w / 6)), Math.max(1, Math.ceil(h / 6)), Math.max(1, Math.ceil(d / 6))).toNonIndexed();
@@ -93,6 +131,27 @@ export function buildMapMesh(map: MapData): THREE.Group {
   });
   // horizonte, marcos ao redor e acabamento temático de cada mapa (só visual)
   addMapDecor(map, parts);
+  // escadas: dois trilhos e degraus a cada 0.35 m
+  for (const l of map.ladders) {
+    const along = l.n.x !== 0 ? 'z' : 'x';
+    const c0 = along === 'x' ? l.min.x : l.min.z, c1 = along === 'x' ? l.max.x : l.max.z;
+    // encostada na parede: lado oposto à normal
+    const wall = l.n.x > 0 ? l.min.x : l.n.x < 0 ? l.max.x : l.n.z > 0 ? l.min.z : l.max.z;
+    const off = wall + (l.n.x || l.n.z) * 0.08;
+    const top = l.max.y - 0.7 + 0.9;
+    const piece = (a0: number, a1: number, y0: number, y1: number, t: number, color: number) => {
+      const w = a1 - a0;
+      const g = new THREE.BoxGeometry(along === 'x' ? w : t, y1 - y0, along === 'x' ? t : w).toNonIndexed();
+      g.deleteAttribute('uv');
+      const mid = (a0 + a1) / 2;
+      g.translate(along === 'x' ? mid : off, (y0 + y1) / 2, along === 'x' ? off : mid);
+      colorize(g, color, y0, y1, false, 0);
+      parts.push(g);
+    };
+    piece(c0 + 0.05, c0 + 0.13, 0, top, 0.08, 0x6a6f73);
+    piece(c1 - 0.13, c1 - 0.05, 0, top, 0.08, 0x6a6f73);
+    for (let y = 0.3; y < top - 0.2; y += 0.35) piece(c0 + 0.1, c1 - 0.1, y, y + 0.05, 0.06, 0x80868a);
+  }
   // chão externo
   // subdividido: triângulos gigantes geram artefatos de clipping/precisão em GPUs móveis
   const ground = new THREE.PlaneGeometry(500, 500, 25, 25).toNonIndexed();

@@ -18,7 +18,8 @@ import { calloutAt } from '../shared/callouts';
 import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
-import { buildMapMesh } from './render/mapMesh';
+import { buildDynamicMeshes, buildMapMesh } from './render/mapMesh';
+import { rayBox } from '../shared/world';
 import { textures } from './render/textures';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
@@ -267,6 +268,8 @@ export class Game {
       if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material instanceof THREE.MeshLambertMaterial) { o.castShadow = true; o.receiveShadow = true; }
     });
     this.scene.add(mapMesh);
+    this.dyn = buildDynamicMeshes(this.map);
+    this.scene.add(this.dyn.group);
     const lvl = ({ low: 0, medium: 1, high: 2 } as const)[g.gEffects];
     this.effects = new Effects(this.scene, lvl, this.mobile, g.gDynLights);
     this.applyGraphics();
@@ -346,6 +349,12 @@ export class Game {
   // ---------------------------------------------------------------- rede
   private onSnapshot(s: Snapshot) {
     const first = !this.snap;
+    // portas/vidros antes de refazer a predição (a colisão depende deles)
+    if (s.dyn) {
+      this.world.off.clear();
+      for (const i of s.dyn.d) { const d = this.map.doors[i]; if (d) this.world.off.add(d.box); }
+      for (const i of s.dyn.g) { const g = this.map.glass[i]; if (g) this.world.off.add(g); }
+    }
     this.snap = s;
     this.team = s.team;
     this.buf.push({ tick: s.tick, players: new Map(s.players.map((p) => [p.id, p])), gr: new Map(s.gr.map((g) => [g.id, g])) });
@@ -843,6 +852,12 @@ export class Game {
         break;
       }
       case 'mark': this.addMark(e.id, e.p, e.loc); break;
+      case 'door': { const d = this.map.doors[e.i]; if (d) this.audio.door(e.open, d.center); break; }
+      case 'glass': {
+        const g = this.map.glass[e.i];
+        if (g) { this.audio.glassBreak(e.p); this.effects.shatter(g, e.p); this.world.off.add(g); }
+        break;
+      }
       case 'vote': {
         const by = this.playerName(e.by)?.n ?? '?', tgt = this.playerName(e.target)?.n ?? '';
         const what = e.kind === 'kick' ? `Expulsar <b>${tgt.replace(/[<>&]/g, '')}</b>` : e.kind === 'timeout' ? 'Pausa tática (30 s)' : 'Render-se';
@@ -860,6 +875,20 @@ export class Game {
       }
       default: break;
     }
+  }
+
+  // ---------------------------------------------------------------- portas e vidros
+  private dyn: ReturnType<typeof buildDynamicMeshes> | null = null;
+  private updateDynamic(dt: number) {
+    if (!this.dyn) return;
+    this.map.doors.forEach((d, i) => {
+      const pv = this.dyn!.doors[i];
+      const target = this.world.off.has(d.box) ? 1 : 0;
+      const cur = pv.userData.open as number;
+      const nv = target > cur ? Math.min(target, cur + dt * 5) : Math.max(target, cur - dt * 5);
+      if (nv !== cur) { pv.userData.open = nv; pv.rotation.y = -nv * Math.PI / 2; }
+    });
+    this.map.glass.forEach((g, i) => { this.dyn!.glass[i].visible = !this.world.off.has(g); });
   }
 
   // ---------------------------------------------------------------- Treino: prévia da granada
@@ -1066,6 +1095,13 @@ export class Game {
         if (me.buyNow && !this.hud.buyOpen) hint = this.mobile ? 'Toque em $ para escolher suas armas' : 'B: escolher armas (trocam na hora até o 1º tiro)';
       }
       if (snap.bomb.st === 'planted' && this.team === 'CT' && Math.hypot(snap.bomb.x - st.pos.x, snap.bomb.z - st.pos.z) < 2.2) hint = this.mobile ? 'Segure USAR para desarmar' : 'Segure E para desarmar';
+      if (!hint && !this.mobile && this.map.doors.length) {
+        const e = { x: st.pos.x, y: st.pos.y + eyeHeight(st.duck), z: st.pos.z }, dir = dirFromAngles(this.input.yaw, this.input.pitch);
+        for (const d of this.map.doors) {
+          const h = rayBox(e, dir, d.box);
+          if (h && h.tIn >= 0 && h.tIn < 2.3) { hint = this.world.off.has(d.box) ? 'E: fechar a porta' : 'E: abrir a porta'; break; }
+        }
+      }
       if (me.canBuy && !this.hud.buyOpen && snap.round.phase === 'freeze') {
         hint = this.mode.retake ? (this.mobile ? 'Toque em $ para escolher sua carta' : 'Pressione B para escolher sua carta')
           : this.mobile ? 'Toque em $ para comprar' : 'Pressione B para comprar';
@@ -1106,6 +1142,7 @@ export class Game {
     if (this.hud.buyOpen && me && !me.canBuy) { this.hud.closeBuy(); this.relock(); }
     this.updateMarks();
     this.updateNadePreview();
+    this.updateDynamic(dt);
     this.calloutT -= dt;
     if (this.calloutT <= 0) {
       this.calloutT = 0.25;

@@ -8,6 +8,7 @@ import { DEG, clamp, dirFromAngles, hash2, lerp, mulberry32, raySphereLocal } fr
 import type { GrenadeId, WeaponId } from './weapons';
 import { GRENADES, UNSUPPRESSED_SPREAD, WEAPONS, emptyNades, patternAt } from './weapons';
 import type { World } from './world';
+import type { Ladder } from './map';
 import { rayBox } from './world';
 
 export interface WeaponSlotState {
@@ -60,6 +61,8 @@ export interface PlayerState {
   infAmmo?: boolean;
   /** está numa escada */
   ladder: boolean;
+  /** tempo sem poder agarrar a escada depois de pular dela */
+  ladderT?: number;
 }
 
 export interface Cmd {
@@ -306,6 +309,34 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
   if (wl > 0) { wx /= wl; wz /= wl; }
   const wishspeed = maxSpeedFor(p, !!(btn & BTN_WALK)) * Math.min(1, wl);
 
+  // --- escada: sem gravidade; W sobe olhando reto/para cima e desce olhando para baixo
+  if (p.ladderT) p.ladderT = Math.max(0, p.ladderT - DT);
+  const lad = p.ladderT ? null : ladderAt(world, p);
+  p.ladder = !!lad && (!p.onGround || fwd > 0);
+  if (lad && p.ladder) {
+    if (pressed & BTN_JUMP) {
+      p.vel.x = lad.n.x * 4; p.vel.z = lad.n.z * 4; p.vel.y = 2.2;
+      p.ladder = false; p.ladderT = 0.4; p.onGround = false;
+      emit?.({ type: 'jump' });
+    } else {
+      const down = p.pitch < -30 * DEG;
+      const climb = 2.6 * (btn & BTN_WALK ? 0.5 : 1);
+      const tx = -lad.n.z, tz = lad.n.x; // tangente (ao longo da parede)
+      // componentes do desejo de movimento ao longo da parede e da normal
+      const along = wx * tx + wz * tz, out = wx * lad.n.x + wz * lad.n.z;
+      const wasGround = p.onGround;
+      p.vel.y = wasGround && fwd < 0 ? 0 : fwd * climb * (down ? -1 : 1);
+      // no ar fica preso à escada (só encosta na parede); no chão/topo pode sair andando
+      const n = wasGround ? out * 2.2 : Math.min(0, out) * 1.2 - (fwd > 0 && !down ? 0.6 : 0);
+      p.vel.x = tx * along * 1.6 + lad.n.x * n;
+      p.vel.z = tz * along * 1.6 + lad.n.z * n;
+    }
+    physicsMove(p, world, false, emit);
+    stepWeapon(p, cmd, pressed, emit);
+    p.prevBtn = btn;
+    return;
+  }
+
   let jumped = false;
   if (p.onGround) {
     if ((pressed & BTN_JUMP) && !p.frozen && !p.busy) {
@@ -327,6 +358,16 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
 
   stepWeapon(p, cmd, pressed, emit);
   p.prevBtn = btn;
+}
+
+/** Escada que o corpo do jogador está tocando (null se nenhuma). */
+export function ladderAt(world: World, p: PlayerState): Ladder | null {
+  const r = PLAYER_RADIUS;
+  for (const l of world.map.ladders ?? []) {
+    if (p.pos.x + r > l.min.x && p.pos.x - r < l.max.x && p.pos.z + r > l.min.z && p.pos.z - r < l.max.z &&
+      p.pos.y < l.max.y && p.pos.y + 1 > l.min.y) return l;
+  }
+  return null;
 }
 
 /** Treino: voa na direção da mira, sem colisão (Espaço sobe, Ctrl desce, Shift devagar). */

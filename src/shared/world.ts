@@ -12,6 +12,9 @@ export class World {
   private grid = new Map<number, Box[]>();
   private big: Box[] = [];
 
+  /** caixas desligadas agora (porta aberta, vidro quebrado); por instância porque o MapData é compartilhado */
+  off = new Set<Box>();
+
   constructor(public map: MapData) {
     this.boxes = map.boxes;
     for (const b of this.boxes) {
@@ -36,7 +39,7 @@ export class World {
   query(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number, out: Box[]): Box[] {
     out.length = 0;
     this.stamp++;
-    for (const b of this.big) if (overlap(b, minX, minY, minZ, maxX, maxY, maxZ)) out.push(b);
+    for (const b of this.big) if (!this.off.has(b) && overlap(b, minX, minY, minZ, maxX, maxY, maxZ)) out.push(b);
     const x0 = Math.floor(minX / this.cell), x1 = Math.floor(maxX / this.cell);
     const z0 = Math.floor(minZ / this.cell), z1 = Math.floor(maxZ / this.cell);
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
@@ -45,6 +48,7 @@ export class World {
       for (const b of arr) {
         if (this.marks.get(b) === this.stamp) continue;
         this.marks.set(b, this.stamp);
+        if (this.off.has(b)) continue;
         if (overlap(b, minX, minY, minZ, maxX, maxY, maxZ)) out.push(b);
       }
     }
@@ -52,9 +56,10 @@ export class World {
   }
 
   /** Raio contra todas as caixas, retorna o impacto mais próximo. */
-  raycast(o: V3, d: V3, maxT: number): RayHit | null {
+  raycast(o: V3, d: V3, maxT: number, seeThrough = false): RayHit | null {
     let best: RayHit | null = null;
     for (const b of this.boxes) {
+      if (this.off.has(b) || (seeThrough && b.mat === 'glass')) continue;
       const h = rayBox(o, d, b);
       if (h && h.tIn >= 0 && h.tIn < maxT && (!best || h.tIn < best.t)) best = { t: h.tIn, box: b, normal: h.normal };
     }
@@ -65,6 +70,7 @@ export class World {
   raySegments(o: V3, d: V3, maxT: number): RaySegment[] {
     const out: RaySegment[] = [];
     for (const b of this.boxes) {
+      if (this.off.has(b)) continue;
       const h = rayBox(o, d, b);
       if (h && h.tOut > 0 && h.tIn < maxT) out.push({ tIn: Math.max(0, h.tIn), tOut: h.tOut, box: b, normal: h.normal });
     }
@@ -78,7 +84,7 @@ export class World {
     const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (L < 1e-4) return true;
     const d = { x: dx / L, y: dy / L, z: dz / L };
-    return !this.raycast(a, d, L - 0.05);
+    return !this.raycast(a, d, L - 0.05, true);
   }
 
   floorMaterial(p: V3): Mat {
