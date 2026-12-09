@@ -87,10 +87,11 @@ export class MenuScene {
   };
 
   // ---------------------------------------------------------------- personagem
-  setLook(team: Team, weapon: WeaponId) {
-    if (this.char && team === this.team && weapon === this.weapon) return;
+  private skin = '';
+  setLook(team: Team, weapon: WeaponId, skin = '') {
+    if (this.char && team === this.team && weapon === this.weapon && skin === this.skin) return;
     const teamChanged = !this.char || team !== this.team;
-    this.team = team; this.weapon = weapon;
+    this.team = team; this.weapon = weapon; this.skin = skin;
     if (teamChanged) {
       if (this.char) this.scene.remove(this.char.root);
       const c = this.char = buildCharacter(team);
@@ -99,7 +100,7 @@ export class MenuScene {
       this.spin = 0; this.spinV = 0;
       this.snapCam = true;
     }
-    setCharacterWeapon(this.char!, weapon);
+    setCharacterWeapon(this.char!, weapon, skin);
     poseCharacter(this.char!, 'idle');
     this.char!.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.swapT = 1;

@@ -298,6 +298,7 @@ export class Game {
     };
     window.addEventListener('resize', this.onResize);
     this.resize();
+    this.vm.skinFor = (id) => this.wallet?.equip[id] ?? '';
     this.vm.warm();
     this.renderer.compile(this.scene, this.camera);
     this.last = performance.now();
@@ -519,7 +520,7 @@ export class Game {
       }
       m.root.visible = pn.id !== specId;
       m.root.position.set(r.pos.x, r.pos.y, r.pos.z);
-      setCharacterWeapon(m, pn.w);
+      setCharacterWeapon(m, pn.w, pn.sk);
       poseCharacter(m, 'aim');
       const speed = Math.hypot(pn.vx, pn.vz);
       if (pn.a) {
@@ -911,7 +912,7 @@ export class Game {
     let podium = 0;
     if (this.mode.ffa || this.mode.id === 'armsrace') {
       const rank = snap.players.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d).findIndex((p) => p.id === me.id);
-      podium = rank + 1;
+      podium = me.k > 0 ? rank + 1 : 0; // sem abates não há pódio (evita ganhar parado)
     }
     const won = this.mode.respawn ? podium === 1 : win === this.team;
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });

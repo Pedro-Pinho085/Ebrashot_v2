@@ -3,6 +3,7 @@ import { buildCatalogWeapon, side } from './weaponCatalog';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team } from '../../shared/constants';
 import { type WeaponId, WEAPONS } from '../../shared/weapons';
+import { type SkinDef, skinById, skinColor } from '../../shared/skins';
 
 /** Material único com cores por vértice: um draw call por peça mesclada. */
 export const VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -104,6 +105,10 @@ const _e = new THREE.Euler();
 const _c = new THREE.Color();
 
 /** Construtor de geometria low poly com cores por vértice e mescla final. Com surf=true grava a superfície por vértice (WEAPON_MAT). */
+/** Skin aplicada às armas montadas agora (só durante buildWeapon). */
+let activeSkin: SkinDef | null = null;
+let skinPart = 0;
+
 export class GeoBuilder {
   parts: THREE.BufferGeometry[] = [];
   constructor(public surf = false) {}
@@ -117,6 +122,8 @@ export class GeoBuilder {
     g.applyMatrix4(_m);
     const n = g.getAttribute('position').count;
     const cols = new Float32Array(n * 3);
+    const orig = color;
+    if (activeSkin && this.surf) color = skinColor(activeSkin, color, skinPart++);
     _c.setHex(color);
     // leve variação por face para o visual low poly
     for (let i = 0; i < n; i++) {
@@ -124,7 +131,7 @@ export class GeoBuilder {
       cols[i * 3] = _c.r * f; cols[i * 3 + 1] = _c.g * f; cols[i * 3 + 2] = _c.b * f;
     }
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    if (this.surf) g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(n).fill(surfOf(color)), 1));
+    if (this.surf) g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(n).fill(activeSkin?.kind === 'metal' ? Surf.Metal : surfOf(orig)), 1));
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     this.parts.push(g);
     return this;
@@ -182,8 +189,16 @@ export interface WeaponModel {
 /** Distância lateral entre as duas Berettas (espaço da arma). */
 export const DUAL_GAP = 0.24;
 
-/** Arma low poly modular. Frente = -Z, origem = empunhadura. */
-export function buildWeapon(id: WeaponId): WeaponModel {
+/** Arma low poly modular. Frente = -Z, origem = empunhadura. `skin` recolore as peças (só armas de fogo). */
+export function buildWeapon(id: WeaponId, skin = ''): WeaponModel {
+  const def = skinById(skin);
+  const firearm = WEAPONS[id] && WEAPONS[id].slot <= 1;
+  activeSkin = def && firearm ? def : null;
+  skinPart = 0;
+  try { return buildWeaponRaw(id); } finally { activeSkin = null; }
+}
+
+function buildWeaponRaw(id: WeaponId): WeaponModel {
   const root = new THREE.Group();
   const g = new GeoBuilder(true);
   const mg = new GeoBuilder(true);
@@ -302,7 +317,7 @@ export interface CharacterModel {
   shinL: THREE.Group; shinR: THREE.Group;
   head: THREE.Object3D;
   weaponHolder: THREE.Group;
-  weaponId: WeaponId | '';
+  weaponId: string; // arma e skin ("ak47|ouro")
   weapon: WeaponModel | null;
   team: Team;
   phase: number;
@@ -397,7 +412,7 @@ export function poseCharacter(c: CharacterModel, style: HoldStyle) {
   const key = c.weaponId + '|' + style;
   if (c.poseKey === key) return;
   c.poseKey = key;
-  const h = holdFor(c.weaponId, style);
+  const h = holdFor(c.weaponId.split('|')[0] as WeaponId | '', style);
   const holder = c.weaponHolder;
   holder.position.set(...h.pos);
   holder.rotation.set(h.rot[0], h.rot[1], h.rot[2], 'YXZ');
@@ -476,19 +491,21 @@ export function buildCharacter(team: Team): CharacterModel {
   };
 }
 
-export function setCharacterWeapon(c: CharacterModel, id: WeaponId) {
-  if (c.weaponId === id) return;
+export function setCharacterWeapon(c: CharacterModel, id: WeaponId, skin = '') {
+  const key = skin ? `${id}|${skin}` : id;
+  if (c.weaponId === key) return;
   if (c.weapon) c.weaponHolder.remove(c.weapon.root);
-  c.weapon = buildWeaponCached(id);
+  c.weapon = buildWeaponCached(id, skin);
   c.weaponHolder.add(c.weapon.root);
-  c.weaponId = id;
+  c.weaponId = key;
 }
 
-const cache = new Map<WeaponId, WeaponModel>();
+const cache = new Map<string, WeaponModel>();
 /** Clona modelos (geometria compartilhada) para terceira pessoa/itens no chão. */
-export function buildWeaponCached(id: WeaponId): WeaponModel {
-  let base = cache.get(id);
-  if (!base) { base = buildWeapon(id); cache.set(id, base); }
+export function buildWeaponCached(id: WeaponId, skin = ''): WeaponModel {
+  const key = skin ? `${id}|${skin}` : id;
+  let base = cache.get(key);
+  if (!base) { base = buildWeapon(id, skin); cache.set(key, base); }
   const root = base.root.clone(true);
   const muzzle = root.getObjectByName('muzzle') ?? new THREE.Object3D();
   return { root, mag: null, slide: null, muzzle, support: base.support.clone(), grip: base.grip.clone(), id };

@@ -5,6 +5,8 @@ import type { Game } from './game';
 import { openHudEditor } from './hud/hudEditor';
 import { isTouch, requestGyroPermission } from './input/input';
 import { MenuScene } from './menuScene';
+import { buySkin, equipSkin, loadWallet } from './skinStore';
+import { SKINS, SKIN_TIERS, skinById } from '../shared/skins';
 import {
   type Connection, SquadSession, WsConnection, defaultServerUrl, listRooms, loadRejoin, normalizeSquadCode, saveRejoin, squadInviteUrl,
 } from './net';
@@ -29,7 +31,7 @@ const app = document.getElementById('app')!;
 const menu = document.getElementById('menu')!;
 
 const TITLES: Record<string, string> = {
-  'scr-main': 'Início', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
+  'scr-main': 'Início', 'scr-skins': 'Skins', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
 };
 let current = 'scr-main';
 let xhBack = 'scr-main';
@@ -80,13 +82,44 @@ function syncScene() {
 function applyAgent() {
   const team = settings.menuTeam;
   if (!AGENT_WEAPONS[team].includes(settings.menuWeapon)) settings.menuWeapon = SWAP[settings.menuWeapon] ?? AGENT_WEAPONS[team][0];
-  menuScene?.setLook(team, settings.menuWeapon);
+  menuScene?.setLook(team, settings.menuWeapon, skinPreview ?? wallet.equip[settings.menuWeapon] ?? '');
+  renderSkins();
   menu.querySelectorAll<HTMLElement>('[data-agent]').forEach((b) => b.classList.toggle('on', b.dataset.agent === team));
   const wn = menu.querySelector('.ag-wname');
   if (wn) wn.textContent = WEAPONS[settings.menuWeapon].name;
   const tn = menu.querySelector('.ag-team');
   if (tn) tn.textContent = team === 'T' ? 'Terrorista' : 'Contra-Terrorista';
   menu.querySelector('.agent')?.setAttribute('data-team', team);
+}
+
+// ----------------------------------------------------------- skins
+let wallet = loadWallet();
+/** skin que o jogador está só olhando no personagem (ainda não comprou/equipou) */
+let skinPreview: string | null = null;
+const hex6 = (n: number) => '#' + n.toString(16).padStart(6, '0');
+
+function renderSkins() {
+  const grid = menu.querySelector('.sk-grid');
+  if (!grid) return;
+  wallet = loadWallet(); // pode ter mudado no fim de uma partida
+  const w = settings.menuWeapon;
+  const firearm = WEAPONS[w].slot <= 1;
+  (menu.querySelector('.sk-pts') as HTMLElement).textContent = `${wallet.points} pts`;
+  (menu.querySelector('.sk-wname') as HTMLElement).textContent = WEAPONS[w].name;
+  const eq = wallet.equip[w] ?? '';
+  if (!firearm) { grid.innerHTML = '<p class="sk-note">Skins valem para armas de fogo. Escolha outra arma.</p>'; return; }
+  const def = `<div class="sk-card ${!eq ? 'eq' : ''} ${skinPreview === null && !eq ? 'pv' : ''}" data-skin=""><i class="sk-sw" style="background:#3a3d42"></i>
+    <div class="sk-info"><b>Padrão</b><small>Sem skin</small></div>${eq ? '<button type="button" class="ghost" data-act="unequip">Usar</button>' : '<span class="sk-tag">Em uso</span>'}</div>`;
+  grid.innerHTML = def + SKINS.map((k) => {
+    const owned = wallet.owned.includes(k.id);
+    const sw = k.c.length > 1 ? `linear-gradient(135deg, ${k.c.map((c, i) => `${hex6(c)} ${Math.round((i / k.c.length) * 100)}% ${Math.round(((i + 1) / k.c.length) * 100)}%`).join(', ')})` : hex6(k.c[0]);
+    const btn = eq === k.id ? '<span class="sk-tag">Em uso</span>'
+      : owned ? '<button type="button" class="ghost" data-act="equip">Equipar</button>'
+      : `<button type="button" class="${wallet.points >= k.price ? 'primary' : 'ghost poor'}" data-act="buy">${k.price} pts</button>`;
+    return `<div class="sk-card t${k.tier} ${eq === k.id ? 'eq' : ''} ${skinPreview === k.id ? 'pv' : ''}" data-skin="${k.id}" title="Clique para ver no personagem">
+      <i class="sk-sw" style="background:${sw}"></i>
+      <div class="sk-info"><b>${esc(k.name)}</b><small>${SKIN_TIERS[k.tier]}${owned ? ' · sua' : ''}</small></div>${btn}</div>`;
+  }).join('');
 }
 
 function esc(s: string) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!); }
@@ -140,6 +173,7 @@ menu.innerHTML = `
   <button class="tn-play" data-go="scr-play"><b>▶</b> JOGAR</button>
   <nav class="tn-tabs">
     <button data-go="scr-main"><b>⌂</b><span>Início</span></button>
+    <button data-go="scr-skins"><b>◆</b><span>Skins</span></button>
     <button data-go="scr-crosshair"><b>⌖</b><span>Mira</span></button>
     <button data-go="hud"><b>✥</b><span>HUD</span></button>
     <button data-go="scr-settings"><b>⚙</b><span>Configurações</span></button>
@@ -185,6 +219,14 @@ menu.innerHTML = `
   <button class="go-btn" data-go="scr-play">JOGAR</button>
 </section>
 
+<section class="screen" id="scr-skins">
+  <div class="skins">
+    <div class="sk-head"><div><small>Loja de skins</small><b>Acabamentos de arma</b></div><span class="sk-pts"></span></div>
+    <div class="sk-weapon"><button type="button" class="ghost sk-prev" title="Arma anterior">◀</button><span class="sk-wname"></span><button type="button" class="ghost sk-next" title="Próxima arma">▶</button></div>
+    <div class="sk-grid"></div>
+    <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Skins são só visuais e aparecem para os outros jogadores online. Os pontos ficam salvos neste navegador.</p>
+  </div>
+</section>
 <section class="screen" id="scr-play">
   <div class="play">
     <div class="pick">
@@ -397,6 +439,26 @@ const cycleAgentWeapon = (dir: number) => {
   saveSettings(settings); audio.ui('click'); applyAgent();
 };
 (menu.querySelector('.ag-prev') as HTMLButtonElement).onclick = () => cycleAgentWeapon(-1);
+(menu.querySelector('.sk-prev') as HTMLButtonElement).onclick = () => { skinPreview = null; cycleAgentWeapon(-1); };
+(menu.querySelector('.sk-next') as HTMLButtonElement).onclick = () => { skinPreview = null; cycleAgentWeapon(1); };
+menu.querySelector('.sk-grid')!.addEventListener('click', (e) => {
+  const card = (e.target as HTMLElement).closest('[data-skin]') as HTMLElement | null;
+  if (!card) return;
+  const id = card.dataset.skin!;
+  const act = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
+  const w = settings.menuWeapon;
+  if (act?.dataset.act === 'buy') {
+    const sk = skinById(id);
+    const err = sk ? buySkin(wallet, sk) : 'Skin inválida';
+    if (err) { audio.ui('deny'); alert(err); return; }
+    equipSkin(wallet, w, id);
+    audio.ui('buy');
+  } else if (act?.dataset.act === 'equip') { equipSkin(wallet, w, id); audio.ui('click'); }
+  else if (act?.dataset.act === 'unequip') { equipSkin(wallet, w, ''); audio.ui('click'); }
+  else { skinPreview = skinPreview === id ? null : id; audio.ui('click'); }
+  if (act) skinPreview = null;
+  applyAgent();
+});
 (menu.querySelector('.ag-next') as HTMLButtonElement).onclick = () => cycleAgentWeapon(1);
 
 // ----------------------------------------------------------- mira

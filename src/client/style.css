@@ -609,3 +609,29 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
   .maps .map-tile .map-art { height: 52px; }
   .mode-chip { padding: 8px 10px; }
 }
+
+/* ---------------------------------------------------------------- loja de skins */
+#scr-skins { overflow: hidden; pointer-events: none; }
+.skins { pointer-events: auto; position: absolute; left: 24px; top: 14px; bottom: 96px; width: min(440px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 10px;
+  background: rgba(10, 13, 16, .84); border: 1px solid rgba(255, 255, 255, .08); padding: 14px; }
+.sk-head { display: flex; align-items: center; justify-content: space-between; }
+.sk-head small { display: block; color: #9aa4ad; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+.sk-head b { font-size: 18px; }
+.sk-pts { font-weight: 800; font-size: 20px; color: #f2c14e; }
+.sk-weapon { display: flex; align-items: center; gap: 10px; }
+.sk-weapon .sk-wname { flex: 1; text-align: center; font-weight: 700; }
+.sk-weapon .ghost { padding: 6px 12px; }
+.sk-grid { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.sk-card { display: flex; align-items: center; gap: 10px; padding: 8px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06); border-left: 3px solid #6b7480; cursor: pointer; }
+.sk-card:hover { border-color: rgba(255, 255, 255, .25); }
+.sk-card.t1 { border-left-color: #4b8bd6; } .sk-card.t2 { border-left-color: #a35be0; } .sk-card.t3 { border-left-color: #f2c14e; }
+.sk-card.pv { background: rgba(242, 193, 78, .1); }
+.sk-card.eq { outline: 1px solid rgba(120, 220, 140, .6); }
+.sk-sw { width: 44px; height: 28px; flex: none; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .15); }
+.sk-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sk-info small { color: #9aa4ad; font-size: 12px; }
+.sk-card button { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+.sk-card button.poor { opacity: .55; }
+.sk-tag { font-size: 12px; color: #7bd88f; font-weight: 700; padding: 0 6px; }
+.sk-note { color: #8a949d; font-size: 12px; line-height: 1.4; margin: 0; }
+@media (max-width: 700px) { .skins { left: 14px; top: 8px; bottom: 84px; } }

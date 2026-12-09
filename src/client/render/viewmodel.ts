@@ -200,7 +200,7 @@ export class ViewModel {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
   private holder = new THREE.Group();
-  private models = new Map<WeaponId, WeaponModel>();
+  private models = new Map<string, WeaponModel>();
   private cur: WeaponModel | null = null;
   private curId: WeaponId | '' = '';
   private armParts: THREE.Object3D[] = [];
@@ -257,9 +257,14 @@ export class ViewModel {
   /** Pré-cria modelos para evitar travadas na troca. */
   warm() { for (const id of Object.keys(POSE) as WeaponId[]) this.get(id); }
 
+  /** Skin equipada em cada arma (primeira pessoa). */
+  skinFor: (id: WeaponId) => string = () => '';
+
   private get(id: WeaponId) {
-    let m = this.models.get(id);
-    if (!m) { m = buildWeapon(id); this.models.set(id, m); }
+    const skin = this.skinFor(id);
+    const key = skin ? `${id}|${skin}` : id;
+    let m = this.models.get(key);
+    if (!m) { m = buildWeapon(id, skin); this.models.set(key, m); }
     return m;
   }
 
