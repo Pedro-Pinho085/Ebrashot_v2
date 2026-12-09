@@ -4,6 +4,7 @@ import { createCrosshairEditor } from './crosshairEditor';
 import type { Game } from './game';
 import { openHudEditor } from './hud/hudEditor';
 import { isTouch, requestGyroPermission } from './input/input';
+import { type Action, BIND_GROUPS, keyLabel, resolveBinds } from './input/binds';
 import { MenuScene } from './menuScene';
 import { buySkin, equipSkin, loadWallet } from './skinStore';
 import { SKINS, SKIN_TIERS, skinById } from '../shared/skins';
@@ -376,6 +377,10 @@ menu.innerHTML = `
       ${row('Mira (estilo, tamanho, cor, contorno...)', '<button type="button" class="ghost xh-open" data-go="scr-crosshair">⌖ Personalizar mira</button>')}
       ${row('Campo de visão (FOV)', range('fov', 60, 95, 1))}
     </div>
+    <div class="sgroup sg-binds"><h3>Teclas</h3>
+      <div class="binds"></div>
+      <div class="srow"><span class="muted">Clique numa tecla e aperte a nova (Esc cancela, Backspace limpa).</span><div class="sctl"><button type="button" class="ghost" id="binds-reset">Restaurar padrão</button></div></div>
+    </div>
     <div class="sgroup"><h3>Vídeo</h3>
       ${row('Brilho', range('gBright', 0.6, 1.6, 0.05, 'pct'))}
       ${row('Contraste', range('gContrast', 0.7, 1.4, 0.05, 'pct'))}
@@ -588,6 +593,51 @@ function fillSettings() {
     };
   });
 }
+// ----------------------------------------------------------- teclas
+let bindWait: { a: Action; slot: number; btn: HTMLButtonElement } | null = null;
+function renderBinds() {
+  const b = resolveBinds(settings.binds);
+  const box = menu.querySelector('.binds') as HTMLElement;
+  box.innerHTML = BIND_GROUPS.map(([g, list]) => `<div class="bind-group"><h4>${g}</h4>${list.map(([a, label]) =>
+    `<div class="srow bind-row"><span>${label}</span><div class="sctl">${[0, 1].map((i) =>
+      `<button type="button" class="bind-key ${b[a][i] ? '' : 'empty'}" data-bind="${a}" data-slot="${i}">${b[a][i] ? keyLabel(b[a][i]) : '—'}</button>`).join('')}</div></div>`).join('')}</div>`).join('');
+}
+function setBind(a: Action, slot: number, code: string | null) {
+  const b = resolveBinds(settings.binds);
+  const keys = b[a].slice();
+  if (code) {
+    // a tecla sai de qualquer outra ação (evita duas ações na mesma tecla sem querer)
+    for (const k of Object.keys(b) as Action[]) if (k !== a) b[k] = b[k].filter((x) => x !== code);
+    keys[slot] = code;
+  } else keys.splice(slot, 1);
+  b[a] = keys.filter(Boolean).filter((x, i, l) => l.indexOf(x) === i).slice(0, 2);
+  settings.binds = b;
+  saveSettings(settings);
+  game?.input.setBinds(b);
+  renderBinds();
+}
+menu.querySelector('.binds')!.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest('[data-bind]') as HTMLButtonElement | null;
+  if (!btn) return;
+  e.preventDefault();
+  if (bindWait) bindWait.btn.classList.remove('wait');
+  bindWait = { a: btn.dataset.bind as Action, slot: Number(btn.dataset.slot), btn };
+  btn.classList.add('wait'); btn.textContent = 'Aperte...';
+});
+const captureBind = (code: string, ev: Event) => {
+  if (!bindWait) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const w = bindWait; bindWait = null;
+  if (code === 'Escape') { renderBinds(); return; }
+  setBind(w.a, w.slot, code === 'Backspace' || code === 'Delete' ? null : code);
+};
+window.addEventListener('keydown', (e) => captureBind(e.code, e), true);
+// o clique que abre a espera acontece antes dela existir; o próximo botão do mouse vira a tecla
+window.addEventListener('mousedown', (e) => captureBind(`Mouse${e.button}`, e), true);
+window.addEventListener('contextmenu', (e) => { if (bindWait) e.preventDefault(); }, true);
+document.getElementById('binds-reset')!.onclick = () => { settings.binds = {}; saveSettings(settings); game?.input.setBinds(resolveBinds({})); renderBinds(); };
+renderBinds();
+
 // predefinições de viewmodel do CS:GO (viewmodel_presetpos 1/2/3)
 const VM_PRESETS: Record<string, Partial<Settings>> = {
   desktop: { vmFov: 60, vmX: 1, vmY: 1, vmZ: -1 },

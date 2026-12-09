@@ -8,10 +8,12 @@ import {
   type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer,
 } from '../shared/player';
 import type { GameEvent, GrenadeNet, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
-import { type WeaponId, WEAPONS, patternAt, shotSound } from '../shared/weapons';
+import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, patternAt, priceFor, shotSound } from '../shared/weapons';
 import { World } from '../shared/world';
 import type { GameAudio } from './audio';
 import { Hud } from './hud/hud';
+import { Comms } from './hud/comms';
+import { calloutAt } from '../shared/callouts';
 import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
@@ -223,7 +225,17 @@ export class Game {
       onSpectateNext: () => this.nextSpectate(),
       onEscape: () => this.onEscape(),
       isUiOpen: () => this.hud.buyOpen || !!this.pauseEl,
+      isTyping: () => this.comms.typing,
+      onChat: (team) => { this.input.clearKeys(); this.comms.openChat(team && !this.mode.ffa); },
+      onRadio: () => { if (this.predicted?.alive && !this.mode.ffa) this.comms.toggleRadio(); },
+      onPing: () => this.sendMark(),
+      onAutobuy: () => this.autoBuy(),
+      onRebuy: () => this.reBuy(),
+      captureKey: (c) => this.comms.captureKey(c),
     }, () => this.predicted);
+    this.comms = new Comms(document.getElementById('hud')!);
+    this.comms.onSend = (t, team) => this.conn.chat(t, team);
+    this.comms.onRadio = (i) => this.conn.radio(i);
     this.mobile = this.input.mobile;
     const g = this.settings;
     this.computeDpr();
@@ -778,7 +790,8 @@ export class Game {
         const myTeam = this.snap?.team ?? 'T';
         this.input.yaw = this.conn.offline && this.me ? this.me.st.yaw : this.map.spawnYaw[myTeam]; this.input.pitch = 0;
         this.spectateId = 0; this.deathPos = null;
-        if (e.round === 1) this.hud.closeEnd();
+        if (e.round === 1) { this.hud.closeEnd(); this.lastBuys = []; }
+        if (this.roundBuys.length) { this.lastBuys = this.roundBuys; this.roundBuys = []; }
         for (const m of this.models.values()) m.deadT = 0;
         this.visOffset.set(0, 0, 0);
         if (this.predicted) this.prevPred = clonePlayerState(this.predicted);
@@ -812,14 +825,135 @@ export class Game {
         break;
       }
       case 'halftime': this.hud.banner('INTERVALO<small>Troca de lados</small>', '', 4); break;
-      case 'buy': if (e.ok) this.audio.ui('buy'); else { this.audio.ui('deny'); this.hud.toast(e.reason ?? 'Compra negada'); } break;
+      case 'buy': if (e.ok && this.mode.buy === 'econ') this.roundBuys.push(e.item);
+        if (e.ok) this.audio.ui('buy'); else { this.audio.ui('deny'); this.hud.toast(e.reason ?? 'Compra negada'); } break;
       case 'pickup': if (e.id === you) this.audio.ui('pickup'); break;
       case 'money': if (e.id === you) this.hud.moneyDelta(e.amount, e.why); break;
       case 'join': if (!e.name.startsWith('BOT ')) this.hud.feedMsg(`${e.name} entrou (${e.team === 'T' ? 'TR' : 'CT'})`); break;
       case 'leave': if (!e.name.startsWith('BOT ')) this.hud.feedMsg(`${e.name} saiu`); break;
       case 'msg': this.hud.feedMsg(e.text); break;
+      case 'chat': this.comms.chat(e.n, e.tm, e.text, e.team, e.dead, this.mode.ffa); this.audio.ui('chat'); break;
+      case 'radio': {
+        const p = this.playerName(e.id);
+        this.comms.radio(p?.n ?? '?', p?.tm ?? 'T', e.i, e.loc);
+        this.audio.ui('radio');
+        break;
+      }
+      case 'mark': this.addMark(e.id, e.p, e.loc); break;
       default: break;
     }
+  }
+
+  // ---------------------------------------------------------------- compra rápida
+  /** compras deste round e do round anterior (recompra) */
+  private roundBuys: BuyItemId[] = [];
+  private lastBuys: BuyItemId[] = [];
+
+  /** Manda as compras que cabem no dinheiro, na ordem (sem enxurrada de "dinheiro insuficiente"). */
+  private buyList(items: BuyItemId[]) {
+    const me = this.me, st = this.predicted, team = this.team;
+    if (!me || !st || !team || !me.canBuy || this.mode.buy !== 'econ') {
+      if (me && !me.canBuy) { this.hud.toast('Fora da zona ou do tempo de compra'); this.audio.ui('deny'); }
+      return;
+    }
+    let money = me.money, armor = me.armor, helmet = me.helmet, kit = me.kit;
+    const prim = st.inv.primary?.id, sec = st.inv.secondary?.id;
+    const nades = { ...st.inv.nades };
+    let sent = 0;
+    for (const it of items) {
+      if (it === 'vest' && armor >= 100) continue;
+      if (it === 'vesthelm' && armor >= 100 && helmet) continue;
+      if (it === 'kit' && (kit || team !== 'CT')) continue;
+      if (it in WEAPONS) {
+        const d = WEAPONS[it as WeaponId];
+        if (d.team && d.team !== team) continue;
+        if (it === prim || it === sec) continue;
+        if (d.slot === 3) { const g = it as GrenadeId; if (nades[g] >= MAX_GRENADES[g] || GRENADES.reduce((s, x) => s + nades[x], 0) >= MAX_GRENADES_TOTAL) continue; nades[g]++; }
+      }
+      const price = priceFor(it, team, armor, helmet);
+      if (price > money) continue;
+      money -= price;
+      if (it === 'vest') armor = 100;
+      if (it === 'vesthelm') { armor = 100; helmet = true; }
+      if (it === 'kit') kit = true;
+      this.conn.buy(it);
+      sent++;
+    }
+    if (!sent) { this.hud.toast('Nada para comprar com esse dinheiro'); this.audio.ui('deny'); }
+  }
+
+  /** F4: repete as compras do round anterior. */
+  private reBuy() {
+    if (!this.lastBuys.length) { this.hud.toast('Nenhuma compra no round anterior'); return; }
+    this.buyList(this.lastBuys);
+  }
+
+  /** F3: compra automática — fuzil, colete, kit e granadas, conforme o dinheiro. */
+  private autoBuy() {
+    const t = this.team;
+    if (!t) return;
+    const money = this.me?.money ?? 0;
+    const rifle: BuyItemId[] = t === 'T' ? ['ak47', 'galil'] : ['m4a1s', 'm4a1', 'famas'];
+    const smg: BuyItemId[] = t === 'T' ? ['mac10'] : ['mp9'];
+    const list: BuyItemId[] = [];
+    if (!this.predicted?.inv.primary) {
+      // escolhe a melhor arma que ainda deixa dinheiro para o colete
+      const pick = [...rifle, ...smg].find((w) => priceFor(w, t, 0, false) + 650 <= money) ?? [...rifle, ...smg].find((w) => priceFor(w, t, 0, false) <= money);
+      if (pick) list.push(pick);
+    }
+    list.push('vesthelm', 'vest');
+    if (t === 'CT') list.push('kit');
+    list.push('flash', 'smoke', 'he', 'molotov', 'flash');
+    this.buyList(list);
+  }
+
+  // ---------------------------------------------------------------- comunicação
+  private comms!: Comms;
+  private marks: { id: number; obj: THREE.Sprite; until: number; pos: V3; color: string }[] = [];
+  private calloutT = 0;
+  private lastMarkAt = 0;
+
+  /** Marca o ponto para onde a mira aponta (botão do meio). */
+  private sendMark() {
+    const st = this.predicted;
+    if (!st?.alive || performance.now() - this.lastMarkAt < 400) return;
+    this.lastMarkAt = performance.now();
+    const o = { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z };
+    const d = dirFromAngles(this.camera.rotation.y, this.camera.rotation.x);
+    const hit = this.world.raycast(o, d, 120);
+    const t = hit ? Math.max(0, hit.t - 0.15) : 40;
+    this.conn.mark({ x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t });
+  }
+
+  private addMark(id: number, p: V3, loc: string) {
+    const pn = this.playerName(id);
+    const color = pn?.tm === 'CT' ? '#6fb0ff' : '#ffc94a';
+    // uma marcação por jogador: a nova substitui a antiga
+    for (const m of this.marks.filter((x) => x.id === id)) this.scene.remove(m.obj);
+    this.marks = this.marks.filter((x) => x.id !== id);
+    const obj = makeTextSprite('◆', color);
+    (obj.material as THREE.SpriteMaterial).depthTest = false;
+    obj.renderOrder = 10;
+    obj.position.set(p.x, p.y + 0.4, p.z);
+    this.scene.add(obj);
+    this.marks.push({ id, obj, until: performance.now() + 6000, pos: p, color });
+    this.audio.ui('ping');
+    if (id !== this.snap?.you) this.comms.system(`${(pn?.n ?? '?').replace(/[<>&]/g, '')} marcou ${loc.replace(/[<>&]/g, '')}`);
+  }
+
+  private updateMarks() {
+    const now = performance.now();
+    const cam = this.camera.position;
+    for (const m of this.marks) {
+      // tamanho constante na tela, independente da distância
+      const d = cam.distanceTo(m.obj.position);
+      m.obj.scale.set(0.048 * d, 0.012 * d, 1);
+      const left = m.until - now;
+      (m.obj.material as THREE.SpriteMaterial).opacity = left < 800 ? left / 800 : 1;
+    }
+    for (const m of this.marks.filter((x) => x.until <= now)) this.scene.remove(m.obj);
+    this.marks = this.marks.filter((x) => x.until > now);
+    this.hud.radarMarks = this.marks.map((m) => ({ ...m.pos, color: m.color }));
   }
 
   /** Aliado? (no mata-mata ninguém é aliado) */
@@ -908,6 +1042,13 @@ export class Game {
     if (this.hud.buyOpen) this.hud.buySpecial = this.buySpecial();
     if (this.hud.buyOpen && me && snap && this.team) this.hud.renderBuy(this.team, me.money, me.armor, me.helmet, snap.round.buyLeft, this.mode.buy === 'free');
     if (this.hud.buyOpen && me && !me.canBuy) { this.hud.closeBuy(); this.relock(); }
+    this.updateMarks();
+    this.calloutT -= dt;
+    if (this.calloutT <= 0) {
+      this.calloutT = 0.25;
+      const sp = alive && st ? st.pos : this.spectateTarget()?.pos;
+      this.hud.setCallout(sp ? calloutAt(this.map, sp) : '');
+    }
     if (snap && st) {
       const plist = snap.players.map((p) => { const r = this.interp(p.id); return { p, pos: r?.pos ?? { x: p.x, y: p.y, z: p.z }, yaw: r?.yaw ?? p.yw }; });
       const cpos = alive ? st.pos : { x: this.camera.position.x, y: 0, z: this.camera.position.z };
@@ -918,6 +1059,7 @@ export class Game {
   }
 
   private onEscape() {
+    if (this.comms.radioOpen) { this.comms.closeRadio(); return; }
     if (this.hud.buyOpen) { this.hud.closeBuy(); this.relock(); }
     else if (this.pauseEl) { if (this.pauseEl.style.display !== 'none' && performance.now() - this.pauseAt > 300) this.closePause(); }
     else this.openPause();

@@ -7,6 +7,7 @@ import { hasWeapon } from '../../shared/player';
 import { type GrenadeId, type WeaponId, GRENADES, WEAPONS } from '../../shared/weapons';
 import { type ControlId, type Layout, createControlEl, loadLayout } from '../hud/layout';
 import type { Settings } from '../settings';
+import { type Action, type Binds, bindIndex, resolveBinds } from './binds';
 
 export interface InputHooks {
   onBuyMenu(): void;
@@ -16,6 +17,16 @@ export interface InputHooks {
   onSpectateNext(): void;
   onEscape(): void;
   isUiOpen(): boolean;
+  onChat?(team: boolean): void;
+  onRadio?(): void;
+  onPing?(): void;
+  onAutobuy?(): void;
+  onRebuy?(): void;
+  onNoclip?(): void;
+  /** digitando no chat: o mouse só mira */
+  isTyping?(): boolean;
+  /** um menu aberto quer esta tecla (ex.: números do rádio)? */
+  captureKey?(code: string): boolean;
 }
 
 /** Entrada unificada: teclado/mouse (Pointer Lock) + toque estilo Standoff + giroscópio. */
@@ -26,7 +37,8 @@ export class Input {
   lookDY = 0;
   mobile: boolean;
   private keys = new Set<string>();
-  private mouseBtn = 0;
+  private binds: Binds;
+  private idx: Map<string, Action[]>;
   private wantWeapon: WeaponId | '' = '';
   private edgeBtn = 0; // botões pressionados desde o último comando (garante cliques curtos)
   private lastWeapon: WeaponId = 'knife';
@@ -46,6 +58,8 @@ export class Input {
   constructor(private canvas: HTMLCanvasElement, private settings: Settings, private hooks: InputHooks, private getState: () => PlayerState | null) {
     this.mobile = settings.forceMobile || isTouch();
     this.layout = loadLayout();
+    this.binds = resolveBinds(settings.binds);
+    this.idx = bindIndex(this.binds);
     this.bindKeyboard();
     if (this.mobile) this.buildTouch();
     if (settings.gyro) this.enableGyro();
@@ -64,7 +78,7 @@ export class Input {
     const lockClick = () => { if (!this.mobile && !this.hooks.isUiOpen() && !document.pointerLockElement) lockPointer(c); };
     c.addEventListener('click', lockClick);
     this.disposers.push(() => c.removeEventListener('click', lockClick));
-    const plc = () => { this.locked = document.pointerLockElement === c; if (!this.locked) { this.keys.clear(); this.mouseBtn = 0; } };
+    const plc = () => { this.locked = document.pointerLockElement === c; if (!this.locked) this.keys.clear(); };
     document.addEventListener('pointerlockchange', plc);
     this.disposers.push(() => document.removeEventListener('pointerlockchange', plc));
 
@@ -77,12 +91,13 @@ export class Input {
       this.lookDX += e.movementX; this.lookDY += e.movementY;
     });
     this.on(window, 'mousedown', (e) => {
-      if (!this.locked) return;
-      const b = e.button === 0 ? BTN_FIRE : e.button === 2 ? BTN_ALT : 0;
-      this.mouseBtn |= b; this.edgeBtn |= b;
-      if (e.button === 0) this.hooks.onSpectateNext();
+      if (!this.locked || this.hooks.isTyping?.()) return;
+      const code = `Mouse${e.button}`;
+      if (e.button === 1) e.preventDefault(); // botão do meio não ativa a rolagem automática
+      this.keys.add(code);
+      this.trigger(this.idx.get(code) ?? []);
     });
-    this.on(window, 'mouseup', (e) => { this.mouseBtn &= ~(e.button === 0 ? BTN_FIRE : e.button === 2 ? BTN_ALT : 0); });
+    this.on(window, 'mouseup', (e) => { this.keys.delete(`Mouse${e.button}`); });
     this.on(window, 'contextmenu', (e) => { if (this.locked) e.preventDefault(); });
     this.on(window, 'wheel', (e) => { if (this.locked) this.cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
     this.on(window, 'keydown', (e) => {
@@ -91,31 +106,62 @@ export class Input {
       const tg = e.target as HTMLElement | null;
       if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'SELECT' || tg.tagName === 'TEXTAREA')) return;
       if (document.getElementById('menu')?.classList.contains('on')) return;
-      if (k === 'Tab') { e.preventDefault(); this.hooks.onScoreboard(true); return; }
-      if (k === 'KeyB') { this.hooks.onBuyMenu(); return; }
       if (k === 'Escape') { this.hooks.onEscape(); return; }
+      // menus que usam as teclas numéricas (rádio)
+      if (!e.repeat && this.hooks.captureKey?.(k)) { e.preventDefault(); return; }
+      const acts = this.idx.get(k) ?? [];
+      if (acts.includes('score')) { e.preventDefault(); this.hooks.onScoreboard(true); return; }
+      if (acts.includes('buy') && !e.repeat) { this.hooks.onBuyMenu(); return; }
       if (this.hooks.isUiOpen() && !this.locked) return;
-      if (['Space', 'ControlLeft', 'ControlRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(k) && this.locked) e.preventDefault();
+      if (this.locked && (acts.length || k === 'Space')) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(k);
-      if (k === 'Space') this.edgeBtn |= BTN_JUMP;
-      if (k === 'KeyR') this.edgeBtn |= BTN_RELOAD;
-      if (k === 'KeyE') this.edgeBtn |= BTN_USE;
-      if (k === 'KeyG') this.edgeBtn |= BTN_DROP;
-      if (k === 'KeyF') this.hooks.onInspect();
-      if (k === 'Digit1') this.selectSlot(0);
-      if (k === 'Digit2') this.selectSlot(1);
-      if (k === 'Digit3') this.selectSlot(2);
-      if (k === 'Digit4') this.selectSlot(3);
-      if (k === 'Digit5') this.selectSlot(4);
-      if (k === 'KeyQ') this.quickSwitch();
+      this.trigger(acts);
     });
     this.on(window, 'keyup', (e) => {
       this.keys.delete(e.code);
-      if (e.code === 'Tab') this.hooks.onScoreboard(false);
+      if ((this.idx.get(e.code) ?? []).includes('score')) this.hooks.onScoreboard(false);
     });
-    this.on(window, 'blur', () => { this.keys.clear(); this.mouseBtn = 0; this.hooks.onScoreboard(false); });
+    this.on(window, 'blur', () => { this.keys.clear(); this.hooks.onScoreboard(false); });
   }
+
+  /** Ações disparadas ao apertar uma tecla/botão. */
+  private trigger(acts: Action[]) {
+    for (const a of acts) {
+      switch (a) {
+        case 'fire': this.edgeBtn |= BTN_FIRE; this.hooks.onSpectateNext(); break;
+        case 'alt': this.edgeBtn |= BTN_ALT; break;
+        case 'jump': this.edgeBtn |= BTN_JUMP; break;
+        case 'reload': this.edgeBtn |= BTN_RELOAD; break;
+        case 'use': this.edgeBtn |= BTN_USE; break;
+        case 'drop': this.edgeBtn |= BTN_DROP; break;
+        case 'inspect': this.hooks.onInspect(); break;
+        case 'slot1': this.selectSlot(0); break;
+        case 'slot2': this.selectSlot(1); break;
+        case 'slot3': this.selectSlot(2); break;
+        case 'slot4': this.selectSlot(3); break;
+        case 'slot5': this.selectSlot(4); break;
+        case 'quick': this.quickSwitch(); break;
+        case 'autobuy': this.hooks.onAutobuy?.(); break;
+        case 'rebuy': this.hooks.onRebuy?.(); break;
+        case 'chatAll': this.hooks.onChat?.(false); break;
+        case 'chatTeam': this.hooks.onChat?.(true); break;
+        case 'radio': this.hooks.onRadio?.(); break;
+        case 'ping': this.hooks.onPing?.(); break;
+        case 'noclip': this.hooks.onNoclip?.(); break;
+        default: break;
+      }
+    }
+  }
+
+  /** Alguma tecla da ação está apertada? */
+  private down(a: Action) { for (const k of this.binds[a]) if (this.keys.has(k)) return true; return false; }
+
+  /** Solta tudo (ex.: ao abrir o chat). */
+  clearKeys() { this.keys.clear(); }
+
+  /** Troca as teclas (tela de configurações durante a partida). */
+  setBinds(b: Binds) { this.binds = b; this.idx = bindIndex(b); }
 
   zoomScale = 1;
 
@@ -169,16 +215,17 @@ export class Input {
   buildCmd(seq: number, rt: number): Cmd {
     let mx = 0, mz = 0, btn = 0;
     if (this.locked || this.mobile) {
-      if (this.keys.has('KeyW')) mz += 1;
-      if (this.keys.has('KeyS')) mz -= 1;
-      if (this.keys.has('KeyD')) mx += 1;
-      if (this.keys.has('KeyA')) mx -= 1;
-      if (this.keys.has('Space')) btn |= BTN_JUMP;
-      if (this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC')) btn |= BTN_CROUCH;
-      if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) btn |= BTN_WALK;
-      if (this.keys.has('KeyR')) btn |= BTN_RELOAD;
-      if (this.keys.has('KeyE')) btn |= BTN_USE;
-      btn |= this.mouseBtn;
+      if (this.down('fwd')) mz += 1;
+      if (this.down('back')) mz -= 1;
+      if (this.down('right')) mx += 1;
+      if (this.down('left')) mx -= 1;
+      if (this.down('jump')) btn |= BTN_JUMP;
+      if (this.down('crouch')) btn |= BTN_CROUCH;
+      if (this.down('walk')) btn |= BTN_WALK;
+      if (this.down('reload')) btn |= BTN_RELOAD;
+      if (this.down('use')) btn |= BTN_USE;
+      if (this.down('fire')) btn |= BTN_FIRE;
+      if (this.down('alt')) btn |= BTN_ALT;
     }
     if (this.mobile) {
       if (this.joy.id >= 0) {

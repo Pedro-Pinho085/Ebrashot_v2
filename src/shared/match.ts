@@ -9,6 +9,7 @@ import { type MapData, inRect, rectCenter } from './map';
 import { type MapId, buildMap, ensureNav } from './maps';
 import { ARMS_RACE, ARMS_RACE_KILLS, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
 import { isSkinId } from './skins';
+import { RADIO, calloutAt } from './callouts';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
 import {
@@ -77,6 +78,8 @@ export interface ServerPlayer extends PlayerState {
   roundKills: number;
   /** quem cegou este jogador por último e até quando (assistência de flash) */
   flashedBy: number; flashedUntil: number;
+  /** quando falou por último (chat/rádio/marcação), para limitar spam */
+  commAt: number;
 }
 
 /** Segundos após nascer em que a loja do Mata-mata ainda troca a arma na hora. */
@@ -189,7 +192,7 @@ export class Match {
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
       spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
       dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {},
-      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0,
+      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
@@ -404,6 +407,45 @@ export class Match {
       }
       p.skins = out;
     }
+  }
+
+  // ------------------------------------------------------------ comunicação
+  /** Limita chat/rádio/marcações a ~3 por segundo por jogador. */
+  private canTalk(p: ServerPlayer) {
+    if (this.time - p.commAt < 0.3) return false;
+    p.commAt = this.time;
+    return true;
+  }
+
+  /** Envia para o time do jogador (no mata-mata não há time: vai só para ele). */
+  private toTeam(from: ServerPlayer, ev: GameEvent) {
+    for (const p of this.players.values()) if (p.team === from.team && (!this.mode.ffa || p === from)) this.toPlayer(p, ev);
+  }
+
+  chat(id: number, raw: unknown, teamOnly: boolean) {
+    const p = this.players.get(id);
+    const text = String(raw ?? '').replace(/[<>]/g, '').trim().slice(0, 140);
+    if (!p || !text || !this.canTalk(p)) return;
+    const ev: GameEvent = { e: 'chat', id, n: p.name, tm: p.team, text, team: teamOnly && !this.mode.ffa, dead: !p.alive };
+    if (teamOnly && !this.mode.ffa) this.toTeam(p, ev); else this.broadcast(ev);
+  }
+
+  /** Marcação no mapa: só aliados veem. */
+  mark(id: number, pos: { x?: unknown; y?: unknown; z?: unknown }) {
+    const p = this.players.get(id);
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+    const x = n(pos.x), y = n(pos.y), z = n(pos.z);
+    if (!p || !p.alive || Number.isNaN(x + y + z) || !this.canTalk(p)) return;
+    const b = this.map.bounds;
+    if (x < b.x0 - 1 || x > b.x1 + 1 || z < b.z0 - 1 || z > b.z1 + 1 || y < -2 || y > 30) return;
+    const pt = { x: r2(x), y: r2(y), z: r2(z) };
+    this.toTeam(p, { e: 'mark', id, p: pt, loc: calloutAt(this.map, pt) });
+  }
+
+  radio(id: number, i: unknown) {
+    const p = this.players.get(id);
+    if (!p || !p.alive || typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= RADIO.length || !this.canTalk(p)) return;
+    this.toTeam(p, { e: 'radio', id, i, loc: calloutAt(this.map, p.pos) });
   }
 
   // ------------------------------------------------------------ rounds

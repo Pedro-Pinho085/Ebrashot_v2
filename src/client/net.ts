@@ -1,4 +1,5 @@
 import type { Team } from '../shared/constants';
+import type { V3 } from '../shared/math';
 import type { MapId } from '../shared/maps';
 import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
@@ -25,6 +26,12 @@ export interface Connection {
   chooseCard(i: number): void;
   /** Envia preferências (armas aleatórias no Mata-mata, skins). */
   setPrefs(p: Prefs): void;
+  /** Chat da partida (team: só o time). */
+  chat(text: string, team: boolean): void;
+  /** Marca um ponto no mapa para os aliados. */
+  mark(p: V3): void;
+  /** Comando de rádio. */
+  radio(i: number): void;
   /** Chamado a cada tick de simulação do cliente (64 Hz). */
   tick(): void;
   close(): void;
@@ -257,6 +264,9 @@ export class WsConnection implements Connection {
   chooseCard(i: number) { this.send({ t: 'card', i }); }
   private prefs: Prefs | null = null;
   setPrefs(p: Prefs) { this.prefs = p; this.send({ t: 'pref', dmRandom: p.dmRandom, skins: p.skins }); }
+  chat(text: string, team: boolean) { this.send({ t: 'chat', text, team }); }
+  mark(p: V3) { this.send({ t: 'mark', x: p.x, y: p.y, z: p.z }); }
+  radio(i: number) { this.send({ t: 'radio', i }); }
   tick() {
     this.tickN++;
     if (this.out.length && (this.tickN % 2 === 0 || this.out.length > 3)) {

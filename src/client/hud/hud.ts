@@ -194,6 +194,15 @@ export class Hud {
     return cv;
   }
 
+  /** marcações (pings) visíveis no radar */
+  radarMarks: (V3 & { color: string })[] = [];
+  /** nome da região onde você está (embaixo do radar) */
+  setCallout(text: string) {
+    if (!this.calloutEl) { this.calloutEl = el('div', 'callout'); this.root.appendChild(this.calloutEl); }
+    if (this.calloutEl.textContent !== text) this.calloutEl.textContent = text;
+  }
+  private calloutEl: HTMLElement | null = null;
+
   drawRadar(me: V3, yaw: number, myTeam: Team | null, players: { p: PlayerNet; pos: V3; yaw: number }[], bomb: Snapshot['bomb'], youId: number) {
     const c = this.radarCtx;
     const W = this.radar.width;
@@ -228,6 +237,15 @@ export class Hud {
       c.beginPath(); c.arc(0, 0, 6, 0, Math.PI * 2); c.fill();
       c.beginPath(); c.moveTo(-4, -4); c.lineTo(0, -11); c.lineTo(4, -4); c.fill();
       if (p.c4) { c.fillStyle = '#ff4040'; c.fillRect(-3, -3, 6, 6); }
+      c.restore();
+    }
+    // marcações dos aliados (losango pulsando)
+    const pulse = 1 + Math.sin(performance.now() / 160) * 0.2;
+    for (const mk of this.radarMarks) {
+      const [x, y] = tx(mk);
+      c.save(); c.translate(x, y); c.rotate(-yaw); c.scale(pulse, pulse);
+      c.fillStyle = mk.color; c.strokeStyle = '#000'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(0, -9); c.lineTo(7, 0); c.lineTo(0, 9); c.lineTo(-7, 0); c.closePath(); c.fill(); c.stroke();
       c.restore();
     }
     if (bomb.st === 'planted' || bomb.st === 'dropped') {

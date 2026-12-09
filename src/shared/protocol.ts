@@ -94,6 +94,12 @@ export type GameEvent =
   | { e: 'drop'; id: number; w: WeaponId }
   | { e: 'money'; id: number; amount: number; why: string }
   | { e: 'join'; id: number; name: string; team: Team }
+  /** chat da partida (team: só o time recebe) */
+  | { e: 'chat'; id: number; n: string; tm: Team; text: string; team: boolean; dead: boolean }
+  /** marcação no mapa (ping) de um aliado */
+  | { e: 'mark'; id: number; p: V3; loc: string }
+  /** comando de rádio (índice em RADIO) */
+  | { e: 'radio'; id: number; i: number; loc: string }
   | { e: 'leave'; id: number; name: string };
 
 export interface Snapshot {
@@ -175,7 +181,12 @@ export type ClientMsg =
   | { t: 'pref'; dmRandom?: boolean; skins?: Record<string, string> }
   | { t: 'team'; team: Team }
   | { t: 'ping'; ts: number; rtt?: number }
-  | { t: 'chat'; text: string };
+  /** team: só para o próprio time (na partida) */
+  | { t: 'chat'; text: string; team?: boolean }
+  /** marcação no mapa */
+  | { t: 'mark'; x: number; y: number; z: number }
+  /** comando de rádio */
+  | { t: 'radio'; i: number };
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }

@@ -1,4 +1,5 @@
 import type { Team } from '../shared/constants';
+import type { V3 } from '../shared/math';
 import { Match } from '../shared/match';
 import type { MapId } from '../shared/maps';
 import type { ModeId } from '../shared/modes';
@@ -31,6 +32,9 @@ export class LocalConnection implements Connection {
   setTeam(t: Team) { this.match.setTeam(this.meId, t); }
   chooseCard(i: number) { this.match.chooseCard(this.meId, i); }
   setPrefs(p: Prefs) { this.match.setPrefs(this.meId, p); }
+  chat(text: string, team: boolean) { this.match.chat(this.meId, text, team); }
+  mark(p: V3) { this.match.mark(this.meId, p); }
+  radio(i: number) { this.match.radio(this.meId, i); }
   tick() {
     this.match.tick();
     this.onSnapshot(this.match.snapshotFor(this.meId));

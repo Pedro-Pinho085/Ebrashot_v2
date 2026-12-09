@@ -570,11 +570,19 @@ export function attachGameServer(http: Server) {
           if (!text) return;
           if (client.room.status === 'lobby') {
             client.room.broadcastChat(client.name, text, client.team);
-          } else if (client.room.match) {
-            client.room.match.broadcast({ e: 'msg', text: `${client.name}: ${text}` });
+          } else if (client.room.match && client.playerId) {
+            client.room.match.chat(client.playerId, text, msg.team === true);
           }
           break;
         }
+
+        case 'mark':
+          if (client && client.room.match && client.playerId) client.room.match.mark(client.playerId, msg);
+          break;
+
+        case 'radio':
+          if (client && client.room.match && client.playerId) client.room.match.radio(client.playerId, msg.i);
+          break;
 
         case 'ping': {
           // o ping do placar e da lag compensation é medido pelo servidor (ws.ping abaixo), não informado pelo cliente

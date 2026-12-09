@@ -624,7 +624,7 @@ export class GameAudio {
   defuseTick(pos?: V3) { const d = this.out(pos, 0.1, 40, 0.05); if (d) this.click(d, 4000, 0.25); }
 
   // ------------------------------------------------------------------ interface
-  ui(kind: 'click' | 'hover' | 'buy' | 'deny' | 'pickup') {
+  ui(kind: 'click' | 'hover' | 'buy' | 'deny' | 'pickup' | 'ping' | 'radio' | 'chat') {
     const d = this.out(undefined, 0.4, 0, 0.05, 1, 'ui');
     if (!d) return;
     if (kind === 'hover') this.tone(d, 'sine', 2400, 2300, 0.025, 0.025, 0, 0.002);
@@ -636,6 +636,9 @@ export class GameAudio {
     }
     if (kind === 'deny') { this.tone(d, 'square', 180, 170, 0.05, 0.08, 0, 0.002); this.tone(d, 'square', 150, 140, 0.05, 0.12, 0.1, 0.002); }
     if (kind === 'pickup') { this.burst(d, 'bandpass', 1300, 1, 0.2, 0.02, 0.08, 2400); this.click(d, 2900, 0.25, 0.07); }
+    if (kind === 'ping') { this.ring(d, 1318, 0.07, 0.18, 0); this.ring(d, 1760, 0.07, 0.22, 0.08); }
+    if (kind === 'radio') { this.burst(d, 'bandpass', 1800, 2, 0.05, 0.005, 0.06, 1800); this.tone(d, 'square', 1200, 1200, 0.02, 0.05, 0.06, 0.002); }
+    if (kind === 'chat') this.tone(d, 'sine', 990, 990, 0.04, 0.06, 0, 0.003);
   }
 
   /** Vinhetas curtas (originais) de início de round, vitória, derrota e bomba plantada. */
