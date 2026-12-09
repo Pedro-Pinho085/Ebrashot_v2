@@ -206,7 +206,9 @@ export type ClientMsg =
   | { t: 'vote'; kind: VoteKind; target?: number }
   /** vota sim/não na votação aberta */
   | { t: 'voteCast'; yes: boolean }
-  | { t: 'noclip' };
+  | { t: 'noclip' }
+  /** assistir uma partida em andamento (sem jogar), com atraso */
+  | { t: 'spectate'; code: string };
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }
@@ -214,6 +216,7 @@ export type ServerMsg =
   | { t: 'squad'; s: SquadState }
   | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId; token: string }
   | { t: 'kicked'; reason: string }
+  | { t: 'spectating'; code: string; room: string; mode: ModeId; map: MapId; delay: number }
   | { t: 'snap'; s: Snapshot }
   | { t: 'pong'; ts: number }
   | { t: 'error'; msg: string }

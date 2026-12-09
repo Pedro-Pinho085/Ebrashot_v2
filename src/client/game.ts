@@ -19,6 +19,7 @@ import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
 import { buildDynamicMeshes, buildMapMesh } from './render/mapMesh';
+import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
 import { textures } from './render/textures';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
@@ -214,6 +215,9 @@ export class Game {
     this.world = new World(this.map);
     this.mode = MODES[opts.conn.mode] ?? MODES.competitive;
     this.interpDelay = this.conn.offline ? 1.5 : 7;
+    if (!this.conn.demo) this.rec = new DemoRecorder(opts.conn.mode, opts.conn.map);
+    this.freeCam = !!this.conn.spectator;
+    if (this.conn.spectator) window.addEventListener('keydown', this.onSpecKey);
     const canvas = document.createElement('canvas');
     canvas.className = 'game-canvas';
     container.appendChild(canvas);
@@ -225,6 +229,7 @@ export class Game {
       onMenu: () => this.openPause(),
       onInspect: () => { if (this.predicted?.alive) this.vm.inspect(); },
       onSpectateNext: () => this.nextSpectate(),
+      onSpectateFree: () => { if (this.conn.spectator) { this.freeCam = true; this.spectateId = 0; } },
       onEscape: () => this.onEscape(),
       isUiOpen: () => this.hud.buyOpen || !!this.pauseEl,
       isTyping: () => this.comms.typing,
@@ -348,7 +353,9 @@ export class Game {
 
   // ---------------------------------------------------------------- rede
   private onSnapshot(s: Snapshot) {
-    const first = !this.snap;
+    this.rec?.push(s);
+    const first = !this.snap || this.demoReset;
+    this.demoReset = false;
     // portas/vidros antes de refazer a predição (a colisão depende deles)
     if (s.dyn) {
       this.world.off.clear();
@@ -421,9 +428,11 @@ export class Game {
     if (n === 6) this.acc = 0;
     const alpha = this.acc / DT;
     // tempo de renderização dos outros (interpolação)
-    const est = this.serverTick + ((now - this.recvAt) / 1000) * TICK_RATE;
+    // demo: o relógio do servidor anda na velocidade escolhida (0 = pausado)
+    const spd = this.conn.demo ? (this.conn.demo.paused ? 0 : this.conn.demo.speed) : 1;
+    const est = this.serverTick + ((now - this.recvAt) / 1000) * TICK_RATE * spd;
     const target = est - this.interpDelay;
-    this.renderTick += dt * TICK_RATE;
+    this.renderTick += dt * TICK_RATE * spd;
     const diff = target - this.renderTick;
     if (Math.abs(diff) > 24) this.renderTick = target; else this.renderTick += diff * 0.08;
 
@@ -480,6 +489,27 @@ export class Game {
       cam.rotation.set(this.input.pitch + this.punchP + this.flinch, this.input.yaw - this.punchY, 0);
       if (st.scope > 0 && def.scopeFov) fov = def.scopeFov[st.scope - 1];
       this.input.zoomScale = fov / this.settings.fov;
+    } else if (this.conn.spectator && (this.freeCam || !this.spectateTarget())) {
+      // câmera livre (espectador/demo): voa com WASD, Espaço sobe, Ctrl desce, Shift devagar
+      this.input.zoomScale = 1;
+      if (!this.freeCamInit && this.snap) {
+        const c = this.map.spawnZones.T;
+        this.freeCamPos.set((c.x0 + c.x1) / 2, 8, (c.z0 + c.z1) / 2);
+        this.input.yaw = this.map.spawnYaw.T; this.input.pitch = -0.35;
+        this.freeCamInit = true;
+      }
+      const inp = this.input;
+      const f = dirFromAngles(inp.yaw, inp.pitch);
+      const r = { x: Math.cos(inp.yaw), z: -Math.sin(inp.yaw) };
+      const fw = (inp.down('fwd') ? 1 : 0) - (inp.down('back') ? 1 : 0);
+      const sd = (inp.down('right') ? 1 : 0) - (inp.down('left') ? 1 : 0);
+      const up = (inp.down('jump') ? 1 : 0) - (inp.down('crouch') ? 1 : 0);
+      const sp = (inp.down('walk') ? 3 : 11) * dt;
+      this.freeCamPos.x += (f.x * fw + r.x * sd) * sp;
+      this.freeCamPos.y = clamp(this.freeCamPos.y + (f.y * fw + up) * sp, 0.3, 60);
+      this.freeCamPos.z += (f.z * fw + r.z * sd) * sp;
+      cam.position.copy(this.freeCamPos);
+      cam.rotation.set(inp.pitch, inp.yaw, 0);
     } else {
       this.input.zoomScale = 1;
       const sp = this.spectateTarget();
@@ -522,6 +552,7 @@ export class Game {
     if (!this.snap || this.predicted?.alive) return;
     const mates = this.snap.players.filter((p) => p.a && this.isFriend(p) && p.id !== this.snap!.you);
     if (!mates.length) return;
+    if (this.conn.spectator && this.freeCam) { this.freeCam = false; this.spectateId = mates[0].id; return; }
     const i = mates.findIndex((m) => m.id === this.spectateId);
     this.spectateId = mates[(i + 1) % mates.length].id;
   }
@@ -969,6 +1000,21 @@ export class Game {
     this.nadeEnd!.visible = true;
   }
 
+  // ---------------------------------------------------------------- demos e espectador
+  private rec: DemoRecorder | null = null;
+  private freeCam = false;
+  private freeCamInit = false;
+  private freeCamPos = new THREE.Vector3();
+  private demoReset = false;
+  private onSpecKey = (e: KeyboardEvent) => {
+    const d = this.conn.demo;
+    if (!d) return;
+    if (e.code === 'KeyP') d.paused = !d.paused;
+    else if (e.code === 'BracketRight') d.speed = Math.min(8, d.speed * 2);
+    else if (e.code === 'BracketLeft') d.speed = Math.max(0.25, d.speed / 2);
+    else if (e.code === 'KeyR') { d.restart(); this.buf = []; this.demoReset = true; }
+  };
+
   /** votação aberta que ainda espera o seu voto */
   private voteOpen = false;
   private voteSeen = '';
@@ -1088,7 +1134,7 @@ export class Game {
   }
 
   /** Aliado? (no mata-mata ninguém é aliado) */
-  private isFriend(p: PlayerNet) { return !this.mode.ffa && p.tm === this.team; }
+  private isFriend(p: PlayerNet) { return !!this.conn.spectator || (!this.mode.ffa && p.tm === this.team); }
 
   // ---------------------------------------------------------------- HUD
   private updateHud(dt: number) {
@@ -1157,6 +1203,15 @@ export class Game {
       const sp = this.spectateId ? snap.players.find((p) => p.id === this.spectateId) : null;
       spectating = me && me.respawnIn >= 0 ? `Renascendo em ${Math.ceil(me.respawnIn)}s`
         : sp && sp.a ? `Assistindo: ${sp.n} · ${this.mobile ? 'toque em atirar' : 'clique'} para trocar` : 'Aguardando o próximo round';
+      if (this.conn.spectator) {
+        spectating = this.freeCam || !(sp && sp.a)
+          ? 'CÂMERA LIVRE · WASD voa · Espaço/Ctrl sobe/desce · clique: seguir um jogador'
+          : `Seguindo: ${sp.n} · clique: próximo · botão direito: câmera livre`;
+        const d = this.conn.demo;
+        const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+        if (d) spectating = `DEMO ${d.paused ? '❚❚' : '▶'} ${d.speed}x · ${mmss(d.time())} / ${mmss(d.duration())} · P pausa · [ ] velocidade · R reinicia — ${spectating}`;
+        else if ((this.conn as { spectateDelay?: number }).spectateDelay) spectating = `AO VIVO (atraso de ${(this.conn as { spectateDelay?: number }).spectateDelay} s) — ${spectating}`;
+      }
     }
     // mira: converte ângulos em pixels de tela usando o FOV atual
     const focal = (window.innerHeight / 2) / Math.tan((this.camera.fov * DEG) / 2);
@@ -1295,6 +1350,7 @@ export class Game {
           ${this.mode.respawn ? '' : '<button class="pp-btn ghost" data-a="v-timeout">Pausa tática (30 s)</button><button class="pp-btn ghost" data-a="v-surrender">Render-se</button>'}
           ${(this.snap?.players ?? []).filter((p) => !p.bot && p.id !== this.snap?.you && p.tm === this.team).map((p) => `<button class="pp-btn ghost" data-a="v-kick" data-id="${p.id}">Expulsar ${p.n.replace(/[<>&"]/g, '')}</button>`).join('')}
         </div>`}
+        ${this.rec && this.rec.frames.length > 20 ? `<button class="pp-btn ghost" data-a="demo">Baixar demo desta partida (${Math.max(1, Math.round(this.rec.duration / 60))} min)</button>` : ''}
         <button class="pp-btn" data-a="settings">Configurações</button>
         <button class="pp-btn danger" data-a="exit">Desconectar</button>
       </div>`;
@@ -1304,6 +1360,7 @@ export class Game {
       b.onclick = () => {
         const a = b.dataset.a;
         if (a === 'resume') this.closePause();
+        if (a === 'demo') { void this.rec?.download().then((ok) => this.hud.toast(ok ? 'Demo baixada (.ebdemo): abra em Jogar → Assistir demo' : 'Nada gravado ainda')); }
         if (a === 'v-timeout') { this.conn.callVote('timeout'); this.closePause(); }
         if (a === 'v-surrender') { this.conn.callVote('surrender'); this.closePause(); }
         if (a === 'v-kick') { this.conn.callVote('kick', Number(b.dataset.id)); this.closePause(); }
@@ -1354,6 +1411,7 @@ export class Game {
     this.running = false;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onSpecKey);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     this.reloadTimers.forEach(clearTimeout);
     this.input.dispose();

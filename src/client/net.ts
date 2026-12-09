@@ -10,6 +10,10 @@ export interface Prefs { dmRandom: boolean; skins: Record<string, string> }
 
 export interface Connection {
   offline: boolean;
+  /** só assiste (espectador online ou demo): sem jogador próprio, câmera livre */
+  spectator?: boolean;
+  /** controles de reprodução (só demos) */
+  demo?: DemoControl;
   rtt: number;
   roomCode?: string;
   roomName?: string;
@@ -42,6 +46,15 @@ export interface Connection {
 }
 
 export type RoomInfo = PublicRoomInfo;
+
+export interface DemoControl {
+  paused: boolean;
+  speed: number;
+  /** segundos já reproduzidos / duração total */
+  time(): number;
+  duration(): number;
+  restart(): void;
+}
 
 export function defaultServerUrl() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -235,6 +248,30 @@ export class WsConnection implements Connection {
     return new WsConnection(ws, { code: m.code, room: m.room, mode: m.mode, map: m.map, token: m.token });
   }
 
+  /** Assiste uma partida em andamento (o servidor manda com atraso). */
+  static spectate(url: string, code: string): Promise<WsConnection> {
+    return new Promise((resolve, reject) => {
+      let ws: WebSocket;
+      try { ws = new WebSocket(url); } catch { reject(new Error('Endereço do servidor inválido.')); return; }
+      const to = setTimeout(() => { ws.close(); reject(new Error('Tempo esgotado ao conectar')); }, 6000);
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'spectate', code } satisfies ClientMsg));
+      ws.onerror = () => { clearTimeout(to); reject(new Error('Não foi possível conectar em ' + url)); };
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(ev.data) as ServerMsg;
+        if (m.t === 'spectating') {
+          clearTimeout(to);
+          const c = new WsConnection(ws, { code: m.code, room: m.room, mode: m.mode, map: m.map });
+          c.spectator = true;
+          c.spectateDelay = m.delay;
+          resolve(c);
+        } else if (m.t === 'error') { clearTimeout(to); reject(new Error(m.msg)); ws.close(); }
+      };
+    });
+  }
+
+  spectator = false;
+  spectateDelay = 0;
+
   static connect(url: string, room: string, name: string, bots: number, diff: number, mode: ModeId, map: MapId, rounds?: number): Promise<WsConnection> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
@@ -262,7 +299,7 @@ export class WsConnection implements Connection {
   }
 
   private send(m: ClientMsg) { if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
-  sendCmd(c: Cmd) { if (!this.reconnecting) this.out.push(c); }
+  sendCmd(c: Cmd) { if (!this.reconnecting && !this.spectator) this.out.push(c); }
   buy(item: BuyItemId) { this.send({ t: 'buy', item }); }
   setTeam(t: Team) { this.send({ t: 'team', team: t }); }
   chooseCard(i: number) { this.send({ t: 'card', i }); }

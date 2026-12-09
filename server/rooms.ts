@@ -10,6 +10,9 @@ import type { ClientMsg, PublicRoomInfo, RoomStatus, ServerMsg, SquadConfig, Squ
 import { SHOP } from '../src/shared/weapons';
 
 const MAX_PER_ROOM = 10;
+/** Espectadores por sala e atraso da transmissão (evita passar informação para quem está jogando). */
+const MAX_SPECTATORS = 8;
+const SPECTATE_DELAY_MS = 10_000;
 const MAX_ROOMS = 50;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LEN = 6;
@@ -74,6 +77,9 @@ class Room {
   emptySince = 0;
   private nextMemberId = 1;
   private acc = 0;
+  /** espectadores e a fila de snapshots atrasados (o mesmo JSON vai para todos) */
+  spectators: WebSocket[] = [];
+  private specQueue: { at: number; data: string }[] = [];
   private last = performance.now();
   private timer: NodeJS.Timeout | null = null;
 
@@ -130,8 +136,35 @@ class Room {
     }
   }
 
+  addSpectator(ws: WebSocket): string | null {
+    if (!this.match || this.status !== 'playing') return 'A partida ainda não começou';
+    if (this.spectators.length >= MAX_SPECTATORS) return 'Limite de espectadores atingido';
+    this.spectators.push(ws);
+    this.match.specEv ??= [];
+    send(ws, { t: 'spectating', code: this.code, room: this.name, mode: this.match.mode.id, map: this.match.map.id as MapId, delay: SPECTATE_DELAY_MS / 1000 });
+    return null;
+  }
+
+  removeSpectator(ws: WebSocket) {
+    this.spectators = this.spectators.filter((w) => w !== ws);
+    if (!this.spectators.length) { this.specQueue = []; if (this.match) this.match.specEv = null; }
+  }
+
+  private broadcastSpectators() {
+    if (!this.match || !this.spectators.length) return;
+    const s = this.match.snapshotFor(0);
+    s.ev = this.match.specEv?.splice(0) ?? [];
+    const now = Date.now();
+    this.specQueue.push({ at: now, data: JSON.stringify({ t: 'snap', s } satisfies ServerMsg) });
+    while (this.specQueue.length && now - this.specQueue[0].at >= SPECTATE_DELAY_MS) {
+      const { data } = this.specQueue.shift()!;
+      for (const w of this.spectators) if (w.readyState === WebSocket.OPEN && w.bufferedAmount < 512 * 1024) w.send(data);
+    }
+  }
+
   private broadcastSnapshots() {
     if (!this.match) return;
+    this.broadcastSpectators();
     for (const c of this.clients) {
       if (!c.playerId || c.ws.readyState !== WebSocket.OPEN) continue;
       if (c.ws.bufferedAmount > 512 * 1024) continue; // cliente lento: pula um snapshot
@@ -343,6 +376,8 @@ class Room {
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    for (const w of this.spectators) { try { w.close(); } catch { /* */ } }
+    this.spectators = [];
   }
 }
 
@@ -404,6 +439,7 @@ export function attachGameServer(http: Server) {
 
   wss.on('connection', (ws: WebSocket) => {
     let client: Client | null = null;
+    let specRoom: Room | null = null;
     const rate = setInterval(() => { if (client) client.msgs = 0; }, 1000);
 
     // RTT medido pelo próprio servidor: o navegador responde frames de ping automaticamente
@@ -446,6 +482,16 @@ export function attachGameServer(http: Server) {
           const room = new Room(code, title, cfg, false);
           registerRoom(room);
           client = room.joinLobby(ws, pname);
+          break;
+        }
+
+        case 'spectate': {
+          if (client || specRoom) return;
+          const room = roomsByCode.get(String(msg.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+          if (!room) { send(ws, { t: 'error', msg: 'Sala não encontrada' }); return; }
+          const err = room.addSpectator(ws);
+          if (err) { send(ws, { t: 'error', msg: err }); return; }
+          specRoom = room;
           break;
         }
 
@@ -621,6 +667,8 @@ export function attachGameServer(http: Server) {
     });
 
     ws.on('close', () => {
+      specRoom?.removeSpectator(ws);
+      specRoom = null;
       clearInterval(rate);
       clearInterval(pinger);
       // só sai da vaga se esta conexão ainda for a dele (ao reconectar, a antiga fecha depois)

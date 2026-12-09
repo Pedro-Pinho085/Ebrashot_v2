@@ -265,6 +265,7 @@ menu.innerHTML = `
           <div class="sq-code-form">
             <input id="mp-code" maxlength="12" placeholder="EX: K7M9P2" autocomplete="off" spellcheck="false">
             <button type="button" class="primary" id="sq-join-btn">ENTRAR</button>
+            <button type="button" class="ghost" id="sq-watch-btn" title="Assistir a partida sem jogar (com atraso de 10 s)">ASSISTIR</button>
           </div>
         </div>
       </div>
@@ -280,6 +281,7 @@ menu.innerHTML = `
     </div>
   </div>
   <button class="go-btn" id="play-go">JOGAR</button>
+  <div class="demo-row"><button type="button" class="ghost" id="demo-open">▶ Assistir uma demo (.ebdemo)</button><input type="file" id="demo-file" accept=".ebdemo,.json,.gz" hidden></div>
 </section>
 
 <section class="screen" id="scr-squad">
@@ -785,10 +787,14 @@ async function refreshRooms() {
           <button type="button" class="room" data-code="${esc(r.code)}">
             <div><b>${esc(r.name)}</b> <small class="room-code">${esc(r.code)}</small></div>
             <span><i class="room-st ${r.status}">${r.status === 'lobby' ? 'Lobby' : 'Em jogo'}</i> · ${esc(modeName(r.mode))} · ${esc(mapName(r.map))} · ${r.humans} humanos · ${r.players}/${r.max}</span>
+            ${r.status === 'playing' ? `<span class="room-watch" data-watch="${esc(r.code)}" title="Assistir sem jogar">👁 Assistir</span>` : ''}
           </button>`).join('')
       : '<p class="muted">Nenhuma sala pública ativa. Crie um squad ou entre com um código!</p>';
     box.querySelectorAll<HTMLButtonElement>('.room').forEach((b) => {
       b.onclick = () => { void joinSquadByCode(b.dataset.code!); };
+    });
+    box.querySelectorAll<HTMLElement>('.room-watch').forEach((w) => {
+      w.onclick = (e) => { e.stopPropagation(); void spectateByCode(w.dataset.watch!); };
     });
     if (!mpStatus.classList.contains('err')) setMpStatus('Servidor online. Crie um squad ou entre com o código de um amigo.');
   } catch (err) {
@@ -946,6 +952,21 @@ async function createSquad() {
   }
 }
 
+/** Assiste uma partida em andamento (espectador com câmera livre, atraso de 10 s). */
+async function spectateByCode(rawCode: string) {
+  const code = normalizeSquadCode(rawCode);
+  if (!code) { setMpStatus('Digite o código da sala que você quer assistir.', true); mpCode.focus(); return; }
+  setMpStatus(`Conectando como espectador em ${code}...`);
+  try {
+    const conn = await WsConnection.spectate(getServerUrl(), code);
+    void enterFullscreen();
+    void launch(conn);
+  } catch (err) {
+    setMpStatus((err as Error).message, true);
+    audio.ui('deny');
+  }
+}
+
 async function joinSquadByCode(rawCode: string) {
   const code = normalizeSquadCode(rawCode);
   if (!code) { setMpStatus('Digite um código de squad válido.', true); mpCode.focus(); return; }
@@ -975,6 +996,20 @@ mpCode.oninput = () => {
 mpCode.onkeydown = (e) => { if (e.key === 'Enter') void joinSquadByCode(mpCode.value); };
 mpName.onkeydown = (e) => { if (e.key === 'Enter' && normalizeSquadCode(mpCode.value)) void joinSquadByCode(mpCode.value); };
 document.getElementById('sq-create-btn')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); void createSquad(); };
+document.getElementById('sq-watch-btn')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); void spectateByCode(mpCode.value); };
+const demoFile = document.getElementById('demo-file') as HTMLInputElement;
+document.getElementById('demo-open')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); demoFile.value = ''; demoFile.click(); };
+demoFile.onchange = async () => {
+  const f = demoFile.files?.[0];
+  if (!f || game || launching) return;
+  try {
+    const { readDemo, DemoConnection } = await import('./demo');
+    const d = await readDemo(f);
+    await launch(new DemoConnection(d));
+  } catch (err) {
+    alert(`Não foi possível abrir a demo: ${(err as Error).message}`);
+  }
+};
 document.getElementById('sq-join-btn')!.onclick = () => { audio.init(isTouch() || settings.forceMobile); audio.ui('click'); void joinSquadByCode(mpCode.value); };
 document.getElementById('mp-refresh')!.onclick = () => { audio.ui('click'); void refreshRooms(); };
 document.getElementById('mp-url-reset')!.onclick = () => { mpUrl.value = defaultServerUrl(); void refreshRooms(); };

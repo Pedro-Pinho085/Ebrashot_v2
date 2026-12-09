@@ -15,6 +15,8 @@ export interface InputHooks {
   onMenu(): void;
   onInspect(): void;
   onSpectateNext(): void;
+  /** espectador: volta para a câmera livre */
+  onSpectateFree?(): void;
   onEscape(): void;
   isUiOpen(): boolean;
   onChat?(team: boolean): void;
@@ -131,7 +133,7 @@ export class Input {
     for (const a of acts) {
       switch (a) {
         case 'fire': this.edgeBtn |= BTN_FIRE; this.hooks.onSpectateNext(); break;
-        case 'alt': this.edgeBtn |= BTN_ALT; break;
+        case 'alt': this.edgeBtn |= BTN_ALT; this.hooks.onSpectateFree?.(); break;
         case 'jump': this.edgeBtn |= BTN_JUMP; break;
         case 'reload': this.edgeBtn |= BTN_RELOAD; break;
         case 'use': this.edgeBtn |= BTN_USE; break;

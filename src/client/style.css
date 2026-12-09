@@ -707,3 +707,7 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .vote-box kbd { background: rgba(255, 255, 255, .12); padding: 0 5px; border-radius: 3px; }
 .pp-votes { display: flex; flex-wrap: wrap; gap: 6px; }
 .pp-votes .pp-btn { flex: 1 1 45%; font-size: 13px; padding: 8px; }
+.demo-row { display: flex; justify-content: center; margin-top: 10px; }
+.demo-row .ghost { font-size: 13px; opacity: .85; }
+.room-watch { margin-left: auto; padding: 2px 8px; border: 1px solid rgba(255, 255, 255, .25); border-radius: 4px; font-size: 12px; white-space: nowrap; }
+.room-watch:hover { background: rgba(255, 255, 255, .12); }

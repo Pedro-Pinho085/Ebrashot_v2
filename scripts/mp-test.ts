@@ -325,6 +325,45 @@ class TestClient {
   console.log(`15) Skin visível para o outro jogador, skin inválida recusada, carta ${want + 1} de ${frz.s.me!.cards.length} escolhida na Retomada`);
   r1.close(); r2.close();
 
+  // 8) Chat de time e votação (pausa tática) entre dois humanos do mesmo time
+  const vRoom = `voto-${Date.now()}`;
+  const v1 = await TestClient.connect();
+  const v2 = await TestClient.connect();
+  const vw1 = v1.waitFor('welcome');
+  v1.send({ t: 'join', room: vRoom, name: 'Voto1', team: 'T', bots: 0, mode: 'competitive', map: 'sahel' });
+  const vwel = await vw1;
+  const vw2 = v2.waitFor('welcome');
+  v2.send({ t: 'join', room: vRoom, name: 'Voto2', team: 'T', bots: 0, mode: 'competitive', map: 'sahel' });
+  await vw2;
+  const gotChat = v2.waitFor('snap', (m) => m.s.ev.some((e) => e.e === 'chat' && e.text === 'vamos B' && e.team), 5000);
+  v1.send({ t: 'chat', text: 'vamos B', team: true });
+  await gotChat;
+  const gotVote = v2.waitFor('snap', (m) => m.s.ev.some((e) => e.e === 'vote' && e.kind === 'timeout'), 5000);
+  v1.send({ t: 'vote', kind: 'timeout' });
+  await gotVote;
+  const passed = v1.waitFor('snap', (m) => m.s.ev.some((e) => e.e === 'voteEnd' && e.pass), 5000);
+  v2.send({ t: 'voteCast', yes: true });
+  await passed;
+  console.log('16) Chat de time entregue ao aliado e votação de pausa tática aprovada pela rede');
+
+  // 9) Espectador: entra pelo código, recebe a partida com atraso e sem jogador próprio
+  const sp = await TestClient.connect();
+  const spOk = sp.waitFor('spectating', undefined, 4000);
+  sp.send({ t: 'spectate', code: vwel.code! });
+  const spm = await spOk;
+  const t0 = Date.now();
+  const first = await sp.waitFor('snap', () => true, 15000);
+  const waited = (Date.now() - t0) / 1000;
+  assert.equal(first.s.me, null, 'Espectador não deveria ter jogador próprio');
+  assert.ok(first.s.players.length >= 2, 'Espectador deveria ver os jogadores');
+  assert.ok(waited >= spm.delay - 1, `Transmissão deveria ter atraso (${waited.toFixed(1)} s)`);
+  const noSp = await TestClient.connect();
+  const noSpErr = noSp.waitFor('error', undefined, 3000);
+  noSp.send({ t: 'spectate', code: 'NAOEXISTE' });
+  await noSpErr;
+  console.log(`17) Espectador recebeu a partida com ${waited.toFixed(1)} s de atraso, sem jogador próprio; código inexistente recusado`);
+  sp.close(); noSp.close(); v1.close(); v2.close();
+
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);
 })().catch((e) => { console.error('ERRO:', e); process.exit(1); });

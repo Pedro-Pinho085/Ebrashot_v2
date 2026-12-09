@@ -1598,8 +1598,11 @@ export class Match {
   }
 
   // ------------------------------------------------------------ eventos/snapshots
+  /** Eventos públicos para espectadores (null = ninguém assistindo). */
+  specEv: GameEvent[] | null = null;
   broadcast(ev: GameEvent) {
     for (const p of this.players.values()) if (!p.isBot) { p.events.push(ev); if (p.events.length > 400) p.events.splice(0, 100); }
+    if (this.specEv) { this.specEv.push(ev); if (this.specEv.length > 400) this.specEv.splice(0, 100); }
   }
   toPlayer(p: ServerPlayer, ev: GameEvent) { if (!p.isBot) p.events.push(ev); }
 
