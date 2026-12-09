@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapData } from '../../shared/map';
+import { addMapDecor } from './mapDecor';
 import { textures } from './textures';
 
 const col = new THREE.Color();
@@ -90,17 +91,8 @@ export function buildMapMesh(map: MapData): THREE.Group {
     void seg;
     parts.push(g);
   });
-  // colinas distantes (horizonte low poly)
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + rnd() * 0.2;
-    const r = 115 + rnd() * 40;
-    const h = 14 + rnd() * 26;
-    const g = new THREE.ConeGeometry(18 + rnd() * 16, h, 5).toNonIndexed();
-    g.deleteAttribute('uv');
-    g.translate(Math.cos(a) * r, h / 2 - 2, Math.sin(a) * r);
-    colorize(g, th.hills, -2, h, false, (rnd() - 0.5) * 0.15);
-    parts.push(g);
-  }
+  // horizonte, marcos ao redor e acabamento temático de cada mapa (só visual)
+  addMapDecor(map, parts);
   // chão externo
   // subdividido: triângulos gigantes geram artefatos de clipping/precisão em GPUs móveis
   const ground = new THREE.PlaneGeometry(500, 500, 25, 25).toNonIndexed();
