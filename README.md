@@ -1,6 +1,6 @@
 # Ebrashot
 
-FPS tático 3D low poly para navegador, com 6 mapas e 6 modos (do Competitivo com C4 e economia ao Mata-mata). Roda em PC e celular. Tem modo offline contra bots e multiplayer em squad com servidor autoritativo. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
+FPS tático 3D low poly para navegador, com 6 mapas e 8 modos (do Competitivo com C4 e economia ao Mata-mata, Resgate de reféns e Treino). Roda em PC e celular. Tem modo offline contra bots, multiplayer em squad com servidor autoritativo, contas com ranking Elo, demos e modo espectador. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
 
 ## Como rodar
 
@@ -35,9 +35,10 @@ Outros scripts:
 - `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar.
 - `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
 - `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder, squad com modo e mapa escolhidos, bloqueio de speedhack, ping medido pelo servidor, compressão e reconexão na mesma vaga.
+- `npm run test:accounts` testa as contas sem precisar de servidor rodando: cadastro, login, tokens, API HTTP, compra de skins, teto de pontos offline, Elo, abandono, armazenamento em JSON e em Postgres (com `pg-mem`) e uma partida ranqueada pelo WebSocket.
 - `npm run typecheck` roda só a verificação de tipos.
 
-O GitHub Actions (`.github/workflows/ci.yml`) roda typecheck, build, `check:maps`, `sim -- all` e `test:mp` a cada push e pull request.
+O GitHub Actions (`.github/workflows/ci.yml`) roda typecheck, build, `check:maps`, `sim -- all`, `test:accounts` e `test:mp` a cada push e pull request.
 
 ## Colocar no ar
 
@@ -53,14 +54,18 @@ O jogo e o servidor multiplayer rodam num único serviço Node (WebSocket em `/w
 
 ```bash
 docker build -t ebrashot .
-docker run -d --restart unless-stopped -p 80:3000 --name ebrashot ebrashot
+docker run -d --restart unless-stopped -p 80:3000 -v ebrashot-data:/app/data --name ebrashot ebrashot
 ```
 
 Para HTTPS (necessário para o giroscópio no celular), coloque um proxy reverso como o Caddy na frente da porta 3000.
 
+**Onde as contas ficam salvas.** Com a variável `DATABASE_URL` definida, o servidor usa Postgres (cria a tabela `ebrashot_accounts` sozinho). Sem ela, grava em `data/accounts.json` (ou na pasta de `DATA_DIR`). No Render grátis o disco é apagado a cada deploy e reinício, então **sem `DATABASE_URL` as contas somem**. Crie um Postgres grátis no Neon ou no Supabase e cole a connection string em `DATABASE_URL` no painel do Render (o `render.yaml` já declara a variável). O Postgres grátis do próprio Render expira depois de 30 dias. Para bancos sem SSL (ex.: Postgres local), use `PGSSL=off`.
+
 ## Mapas e modos
 
 Escolha na tela **Jogar**. Um squad novo começa com o modo e o mapa escolhidos ali, e o líder pode trocá-los no lobby antes de iniciar. Quem entra num squad existente herda o modo e o mapa dele. No Wingman e na Retomada o squad aceita no máximo 4 e 7 humanos, respectivamente.
+
+Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também abrem), **vidro** que quebra com tiro e deixa ver através, e **escadas** (olhe para cima ou para baixo e ande para subir ou descer).
 
 **Mapas** (todos originais e gerados por código):
 
@@ -83,6 +88,8 @@ Escolha na tela **Jogar**. Um squad novo começa com o modo e o mapa escolhidos 
 | Mata-mata | Todos contra todos, 10 min. Você escolhe as armas na loja (B) e elas voltam a cada renascimento; a troca vale na hora até o 1º tiro (10 s). "Armas aleatórias" é opcional e vem desligada. Placar por pontos (armas mais fracas e headshot valem mais); a cada 90 s uma arma bônus vale +50% por 30 s |
 | Corrida Armamentista | 2 abates por nível (16 níveis); facada rebaixa a vítima um nível; vence quem matar com a faca no último nível |
 | Retomada | A C4 já começa plantada; 4 CT contra 3 TR. No congelamento cada jogador escolhe 1 de 3 cartas (B): pistolas no 1º round, armas leves no 2º e 3º, rifles a partir do 4º; no máximo uma AWP por time |
+| Resgate | 5v5 sem C4. Os reféns ficam do lado TR; o CT segura E por 2,5 s (1 s com kit) para pegar um e anda 20% mais devagar carregando. Levar até a base CT vence o round e paga $1000; se o tempo acabar, vence o TR. MR8 (vence quem fizer 9) |
+| Treino | Sem limite de tempo, $16.000 e compra liberada em qualquer lugar, munição e granadas infinitas, bots parados como alvos. V liga o voo livre (noclip) e, com granada na mão, aparece a trajetória prevista |
 
 Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.
 
@@ -90,11 +97,34 @@ Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes
 
 Ao fim de cada partida você ganha pontos: 20 por jogar, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata e na Corrida (exige pelo menos 1 abate). Contra bots rende 70%. Com os pontos, compre acabamentos na tela **Skins** e equipe por arma. Skins são só visuais e os outros jogadores veem a skin da arma que você está segurando.
 
+Sem conta, pontos e skins ficam no navegador. Com conta, ficam no servidor: o servidor paga os pontos das partidas online e só deixa usar skin comprada. Pontos de partidas contra bots (que rodam no navegador e o servidor não tem como conferir) entram na conta com teto de 300 por dia.
+
+### Contas e ranking
+
+Na tela **Conta** dá para criar conta (nome e senha) e ver rating, faixa, estatísticas (K/D, headshot, ADR, MVPs, vitórias), as últimas 10 partidas e o ranking dos 50 melhores. Clique num nome do ranking para ver o perfil.
+
+- **Rating Elo**, começando em 1000. Valem rating Competitivo, Wingman e Resgate online, e só quando há jogadores com conta nos dois times: contra bots ou convidados a partida soma estatísticas e pontos, mas não mexe no rating. As 10 primeiras partidas mexem mais (calibração).
+- **Faixas:** Bronze (abaixo de 900), Prata, Ouro (1050+), Platina (1200+), Diamante (1350+), Mestre (1500+) e Lenda (1700+).
+- **Abandono:** sair de uma ranqueada em andamento (sem voltar dentro dos 60 s de reconexão) custa 25 de rating, conta como derrota e bloqueia ranqueadas por 5 min. O bloqueio dobra a cada abandono em 24 h, até 2 h. Expulsão por votação não conta como abandono; expulsão por inatividade conta.
+- Convidados continuam podendo jogar tudo. Um convidado não pode usar o nome de uma conta (ganha um `~` no fim).
+- As senhas são guardadas com scrypt e os tokens de sessão só como hash. Login e cadastro têm limite de tentativas por IP.
+
+### Recursos de partida
+
+- **Comunicação:** chat geral (Y) e de time (U), rádio com comandos prontos (Z), marcação no mapa (botão do meio do mouse) com o nome do local, e o nome da região onde você está embaixo do radar (também aparece no rádio e nas marcações).
+- **Votações do time** pelo menu Esc: pausa tática, rendição (a partir do 5º round, perdendo por 3 ou mais, todos precisam aceitar) e expulsão (exige 3 humanos no time). F1 vota sim e F2 vota não. Quem fica parado por 100 s numa partida online é removido sozinho.
+- **Economia:** compra automática (F3) e recompra do último round (F4).
+- **Fim de round e de partida:** relatório de dano dado e recebido, MVP do round, histórico dos rounds e tabela final com K/D/A, ADR, % de headshot, MVPs, dano de utilitários, inimigos cegados e primeiros abates.
+- **Armas:** silenciador na M4A1-S e na USP-S e rajada na Glock e na FAMAS (botão direito), dano de queda, a granada HE dissipa a fumaça e a fumaça apaga o molotov.
+- **Personalização:** todas as teclas são remapeáveis em Configurações. A mira tem editor próprio e pode ser exportada e importada por código (`EBX-...`).
+- **Demos:** toda partida é gravada no navegador. No menu Esc, **Baixar demo** salva um arquivo `.ebdemo`. Em **Jogar → Assistir uma demo** você abre o arquivo e assiste com câmera livre ou seguindo um jogador, com P (pausar), [ e ] (velocidade) e R (recomeçar).
+- **Espectador:** **ASSISTIR**, ao lado de ENTRAR, ou o botão na lista de salas acompanha uma partida online pelo código. A transmissão tem 10 s de atraso para não passar informação a quem está jogando. Cabem até 8 espectadores por sala.
+
 A navegação dos bots é gerada automaticamente a partir da geometria de cada mapa (`src/shared/navgen.ts`), então um mapa novo precisa só da especificação em `src/shared/maps.ts`.
 
 ## Controles
 
-**PC:** clique para travar o mouse. WASD move, Espaço pula, Ctrl ou C agacha, Shift anda em silêncio, 1 a 5 ou a roda do mouse trocam de arma (o 4 alterna entre as granadas), Q volta para a última arma, R recarrega, G dropa a arma, E planta, desarma ou pega arma, B abre a loja, F inspeciona, Tab mostra o placar e Esc abre o menu. Botão direito: luneta da AWP, ataque pesado da faca ou granada curta.
+**PC:** clique para travar o mouse. WASD move, Espaço pula, Ctrl ou C agacha, Shift anda em silêncio, 1 a 5 ou a roda do mouse trocam de arma (o 4 alterna entre as granadas), Q volta para a última arma, R recarrega, G dropa a arma, E planta, desarma, pega arma, abre porta ou pega refém, B abre a loja, F inspeciona, Tab mostra o placar e Esc abre o menu. Botão direito: luneta da AWP, silenciador, rajada, ataque pesado da faca ou granada curta. Chat, rádio, votos, compra rápida e voo livre estão em [Recursos de partida](#recursos-de-partida). Todas as teclas podem ser trocadas em Configurações → Teclas.
 
 **Mobile (estilo Standoff 2):**
 
@@ -116,9 +146,13 @@ src/shared/   simulação determinística compartilhada por cliente, servidor e 
   maps.ts       os 6 mapas descritos como dados
   navgen.ts     gera a malha de navegação dos bots a partir da geometria do mapa
   modes.ts      regras de cada modo (tamanho dos times, economia, rounds, renascimento, bombsites)
-  world.ts      colisão AABB com broadphase, raycast e segmentos para penetração
+  world.ts      colisão AABB com broadphase, raycast e segmentos para penetração; portas abertas e vidro quebrado ficam num conjunto por partida
+  ranks.ts      faixas de rating e modos ranqueados
 src/client/   Three.js: render, viewmodel procedural, efeitos com pooling, HUD em DOM, entrada, áudio Web Audio
-server/       WebSocket (ws): squads com código, salas públicas, loop de 64 ticks, snapshots a ~21 Hz, validação e limite de mensagens
+  demo.ts       gravação e reprodução de demos (snapshots comprimidos com gzip)
+  account.ts    login, perfil, ranking e carteira de skins pela API
+server/       WebSocket (ws): squads com código, salas públicas, espectadores, loop de 64 ticks, snapshots a ~21 Hz, validação e limite de mensagens
+  accounts.ts   contas, Elo, estatísticas e punição por abandono; API HTTP em /api; Postgres ou arquivo JSON
 ```
 
 - **Uma única fonte de verdade.** O modo offline roda a mesma classe `Match` do servidor dentro do navegador. Bots e humanos geram o mesmo `Cmd` (mover, olhar, atirar, recarregar, trocar de arma, usar).
@@ -133,6 +167,11 @@ server/       WebSocket (ws): squads com código, salas públicas, loop de 64 ti
 - O alvo de 60 FPS **não foi medido em celular real**. Os testes automatizados rodaram com renderização por software. O jogo baixa o DPR sozinho quando o frame passa de ~19 ms.
 - O protocolo de rede usa JSON comprimido. A compressão custa cerca de 2% de um núcleo do servidor por sala cheia.
 - O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor. Não há detecção de aimbot ou wallhack. A lag compensation depende do ping medido, e um cliente modificado que atrase de propósito as respostas de ping ainda pode ganhar até ~600 ms de volta no tempo.
-- Pontos e skins ficam no `localStorage` do navegador: não há conta, então trocar de navegador perde tudo e quem editar o armazenamento local consegue se dar pontos. O servidor só valida que a skin existe; ele não sabe se você a comprou.
+- Sem conta, pontos e skins ficam no `localStorage`: quem editar o armazenamento local consegue se dar pontos, e o servidor não sabe se um convidado comprou a skin que está usando. Com conta isso é validado, mas os pontos de partidas contra bots são declarados pelo próprio navegador (por isso o teto diário).
+- A punição por abandono só vale para quem está logado: dá para sair da conta e jogar ranqueada como convidado, só que aí a partida não vale rating.
+- Não há recuperação de senha (não há e-mail na conta) nem troca de nome.
+- Os reféns não levam dano, e com os bots atuais o Resgate favorece o lado TR.
+- Portas, vidro e escadas só existem em Sahel, Porto e Vila. Granadas não quebram vidro.
+- A demo grava o que o seu cliente recebeu: online, é o seu ponto de vista (o servidor só manda o que cada jogador pode saber), não a partida inteira.
 - Fogo amigo continua desligado em todos os modos (os bots não checam se há aliado na linha de tiro).
 - Enquanto o jogador está desconectado, o bot que assume o personagem também compra com o dinheiro dele.
