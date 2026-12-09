@@ -170,7 +170,7 @@ export class Match {
     this.players.set(id, p);
     this.giveDefaults(p, true);
     if (this.round === 0) { /* primeira rodada ainda vai começar */ }
-    else if (this.phase === 'freeze') this.spawn(p);
+    else if (this.phase === 'freeze') { this.spawn(p); if (this.mode.retake) this.dealCards(p); }
     else { p.alive = false; p.hp = 0; if (this.mode.respawn) p.respawnAt = this.time + 1; }
     this.broadcast({ e: 'join', id, name: p.name, team: tm });
     return p;
