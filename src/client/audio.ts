@@ -41,9 +41,10 @@ export class GameAudio {
     const AC = window.AudioContext || (window as any).webkitAudioContext;
     if (!AC) return;
     const c = this.ctx = new AC({ latencyHint: 'interactive' });
-    // limitador final: evita clipping quando muita coisa toca junto
+    // limitador final: só segura picos (evita clipping). Antes ele comprimia o tempo todo:
+    // cada tiro do jogador abaixava todo o resto em 6–7 dB e os passos/tiros inimigos "falhavam"
     const lim = c.createDynamicsCompressor();
-    lim.threshold.value = -10; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.002; lim.release.value = 0.18;
+    lim.threshold.value = -3; lim.knee.value = 2; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
     this.master = c.createGain();
     this.master.gain.value = this.mix.master;
     this.master.connect(lim).connect(c.destination);
@@ -76,6 +77,12 @@ export class GameAudio {
     const revHp = c.createBiquadFilter(); revHp.type = 'highpass'; revHp.frequency.value = 180;
     this.revIn.connect(revHp).connect(conv).connect(revOut).connect(this.muffle);
     this.setMix(this.mix);
+    // o navegador pode suspender o áudio (troca de aba, fone bluetooth, iOS): volta sozinho
+    // no próximo clique/tecla ou quando a aba fica visível de novo, em vez de ficar mudo
+    const wake = () => { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') void this.ctx.resume().catch(() => {}); };
+    for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, wake, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+    c.addEventListener?.('statechange', () => { if (!document.hidden) wake(); });
   }
 
   /** Resposta ao impulso estéreo: reflexões iniciais (paredes do mapa) + cauda que decai. */
@@ -140,18 +147,22 @@ export class GameAudio {
    */
   private out(pos: V3 | undefined, dur: number, maxDist = 120, rev = 0.25, prio = 1, bus: Bus = 'sfx'): AudioNode | null {
     if (!this.ctx || this.ctx.state !== 'running') return null;
-    const cap = this.mobile ? 22 : 44;
-    if (this.active > cap + (prio >= 2 ? 16 : prio === 0 ? -8 : 0)) return null;
+    const cap = this.mobile ? 28 : 56;
+    // sons do próprio jogador (sem posição) nunca são descartados
+    if (pos && this.active > cap + (prio >= 2 ? 16 : prio === 0 ? -10 : 0)) return null;
     let d = 0;
     if (pos) { d = this.dist(pos); if (d > maxDist) return null; }
     this.active++;
-    setTimeout(() => this.active--, dur * 1000 + 80);
     const c = this.ctx;
     const input = c.createGain();
     const dst = this.buses[bus];
+    const nodes: AudioNode[] = [input];
+    setTimeout(() => this.active--, dur * 1000 + 80);
+    // bem depois do fim (com folga para caudas e ecos), solta os nós: o grafo não cresce em tiroteios longos
+    setTimeout(() => { for (const n of nodes) { try { n.disconnect(); } catch { /* */ } } }, dur * 1000 + 2500);
     if (!pos) {
       input.connect(dst);
-      if (rev > 0) { const s = c.createGain(); s.gain.value = rev * 0.35; input.connect(s).connect(this.revIn); }
+      if (rev > 0) { const s = c.createGain(); s.gain.value = rev * 0.35; input.connect(s).connect(this.revIn); nodes.push(s); }
       return input;
     }
     // absorção do ar e oclusão (paredes abafam e atenuam)
@@ -166,11 +177,13 @@ export class GameAudio {
     p.refDistance = 2.5; p.rolloffFactor = 1.05; p.maxDistance = maxDist;
     p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z;
     input.connect(air).connect(p).connect(dst);
+    nodes.push(air, p);
     if (rev > 0) {
       // longe = mais reverberação proporcionalmente (a fonte "some" no ambiente)
       const s = c.createGain();
       s.gain.value = rev * (0.15 + Math.min(1, d / 45) * 0.85) * (blocked ? 1.3 : 1) / (1 + d / 60);
       air.connect(s).connect(this.revIn);
+      nodes.push(s);
     }
     return input;
   }
@@ -233,9 +246,13 @@ export class GameAudio {
     const s = def.sound;
     const dur = s.len;
     const d = pos ? this.dist(pos) : 0;
-    const dst = this.out(pos, dur + 1.2, 220, s.suppressed ? 0.15 : 0.55, d < 40 ? 2 : 1);
+    const boom0 = s.boom ?? 0;
+    // duração real da voz (cauda, grave e eco distante), em vez de reservar 1,5 s por tiro
+    const life = Math.max(dur * 1.5 + boom0 * 0.7, boom0 ? dur * 2.2 : 0, pos && d > 22 ? 0.8 + boom0 * 0.3 : 0) + 0.05;
+    const dst = this.out(pos, life, 220, s.suppressed ? 0.15 : 0.55, d < 40 ? 2 : 1);
     if (!dst) return;
-    const g = s.gain * rnd(0.92, 1.05);
+    // a própria arma não passa pela atenuação por distância: vem 5 dB mais baixa para não estourar o limitador
+    const g = s.gain * rnd(0.92, 1.05) * (pos ? 1 : 0.56);
     const pt = s.pitch * rnd(0.96, 1.04); // cada disparo levemente diferente: rajadas não soam robóticas
     const boom = s.boom ?? 0;
     if (s.suppressed) {
@@ -348,7 +365,9 @@ export class GameAudio {
   }
 
   footstep(mat: Mat, pos?: V3, vol = 1) {
-    const dst = this.out(pos, 0.3, 42, 0.12, pos && this.dist(pos) > 20 ? 0 : 1);
+    // passos perto são informação de jogo: prioridade alta; longe podem ser descartados
+    const fd = pos ? this.dist(pos) : 0;
+    const dst = this.out(pos, 0.3, 42, 0.12, fd > 20 ? 0 : fd > 0 ? 2 : 1);
     if (!dst) return;
     const v = 0.4 * vol * rnd(0.8, 1.15);
     const toe = rnd(0.035, 0.06);
