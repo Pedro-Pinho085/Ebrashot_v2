@@ -326,6 +326,8 @@ export class BotBrain {
     const bomb = m.bomb;
     if (me.team === 'T') {
       if (bomb.st === 'planted') {
+        // ouviu o desarme: corre para a bomba em vez de esperar parado
+        if (bomb.defuser) return { kind: 'pos', pos: bomb.pos, node: m.nav.nearest(bomb.pos) };
         const nodes = map.holdNodes[bomb.site as 'A' | 'B'];
         return { kind: 'node', node: nodes[this.holdIdx % nodes.length] };
       }

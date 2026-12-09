@@ -5,7 +5,7 @@ import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
 import type { Snapshot } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
-import type { Connection } from './net';
+import type { Connection, Prefs } from './net';
 
 /** Modo offline: roda a partida autoritativa localmente, mesmo código do servidor. */
 export class LocalConnection implements Connection {
@@ -29,6 +29,8 @@ export class LocalConnection implements Connection {
   sendCmd(c: Cmd) { this.match.queueCmd(this.meId, c); }
   buy(item: BuyItemId) { this.match.buy(this.meId, item); }
   setTeam(t: Team) { this.match.setTeam(this.meId, t); }
+  chooseCard(i: number) { this.match.chooseCard(this.meId, i); }
+  setPrefs(p: Prefs) { this.match.setPrefs(this.meId, p); }
   tick() {
     this.match.tick();
     this.onSnapshot(this.match.snapshotFor(this.meId));

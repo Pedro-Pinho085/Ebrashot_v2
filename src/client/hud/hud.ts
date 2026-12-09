@@ -69,6 +69,10 @@ export class Hud {
   scoreOpen = false;
   onBuy: (item: BuyItemId) => void = () => {};
   onBuyClose: () => void = () => {};
+  onCard: (i: number) => void = () => {};
+  onRandom: () => void = () => {};
+  /** Retomada: a roda mostra as cartas; Mata-mata: ganha o botão de armas aleatórias */
+  buySpecial: { kind: 'cards'; cards: string[]; card: number } | { kind: 'dm'; rnd: boolean; now: boolean } | null = null;
 
   constructor(private map: MapData, mobile: boolean, private xh: () => CrosshairCfg) {
     this.root = document.getElementById('hud')!;
@@ -346,7 +350,9 @@ export class Hud {
     if (n) {
       e.preventDefault();
       const i = Number(n[1]) - 1;
-      if (this.buyCat < 0) { if (i < this.cats.length) this.enterCat(i); }
+      const sp = this.buySpecial;
+      if (sp?.kind === 'cards') { if (i < sp.cards.length) this.onCard(i); }
+      else if (this.buyCat < 0) { if (i < this.cats.length) this.enterCat(i); else if (sp?.kind === 'dm' && i === this.cats.length) this.onRandom(); }
       else if (i < this.buyItems.length) this.onBuy(this.buyItems[i].id);
     } else if ((e.code === 'Backspace' || e.code === 'Digit0') && this.buyCat >= 0) { e.preventDefault(); this.enterCat(-1); }
   };
@@ -378,21 +384,28 @@ export class Hud {
       (!free || !(s.id === 'kit' || s.id === 'zeus' || (s.id in WEAPONS && WEAPONS[s.id as keyof typeof WEAPONS].slot === 3)));
     const cost = (id: BuyItemId) => (free ? 0 : priceFor(id, team, armor, helmet));
     this.cats = BUY_CATS.filter((c) => SHOP.some((s) => s.category === c && allowed(s)));
-    const key = `${team}|${money}|${armor}|${helmet}|${this.buyCat}|${free}`;
-    const left = buyLeft > 0 ? `Tempo de compra: ${Math.ceil(buyLeft)}s` : 'Tempo de compra esgotado';
+    const sp = this.buySpecial;
+    const key = `${team}|${money}|${armor}|${helmet}|${this.buyCat}|${free}|${JSON.stringify(sp)}`;
+    const left = sp?.kind === 'cards' ? `Congelamento: ${Math.ceil(buyLeft)}s`
+      : sp?.kind === 'dm' ? (sp.now ? `Troca na hora: ${Math.ceil(buyLeft)}s (até o 1º tiro)` : 'Escolha vale no próximo renascimento')
+      : buyLeft > 0 ? `Tempo de compra: ${Math.ceil(buyLeft)}s` : 'Tempo de compra esgotado';
     if (this.cache['buy'] === key) { this.set('.bw-left', left); return; }
     this.cache['buy'] = key;
     delete this.cache['.bw-left'];
     const name = (s: ShopEntry) => (s.id === 'molotov' ? (team === 'CT' ? 'Incendiária' : 'Molotov') : s.name);
     type Slice = { label: string; sub: string; poor: boolean; act: string };
     let slices: Slice[];
-    if (this.buyCat < 0) {
+    if (sp?.kind === 'cards') {
+      this.buyItems = [];
+      slices = sp.cards.map((c, i) => ({ label: c, sub: i === sp.card ? '✔ equipada' : 'escolher', poor: false, act: `card:${i}` }));
+    } else if (this.buyCat < 0) {
       this.buyItems = [];
       slices = this.cats.map((c, i) => {
         const its = SHOP.filter((s) => s.category === c && allowed(s));
         const min = Math.min(...its.map((s) => cost(s.id)));
         return { label: c, sub: `${its.length} itens`, poor: min > money, act: `cat:${i}` };
       });
+      if (sp?.kind === 'dm') slices.push({ label: 'Aleatórias', sub: sp.rnd ? 'LIGADO' : 'DESLIGADO', poor: !sp.rnd, act: 'rnd:0' });
     } else {
       this.buyItems = SHOP.filter((s) => s.category === this.cats[this.buyCat] && allowed(s));
       slices = this.buyItems.map((s) => {
@@ -416,14 +429,14 @@ export class Hud {
         <text class="bw-sub" x="${x.toFixed(1)}" y="${(y + 18).toFixed(1)}">${esc(sl.sub)}</text>
       </g>`;
     }).join('');
-    const title = this.buyCat < 0 ? 'Loja' : this.cats[this.buyCat];
-    const idle = this.buyCat < 0 ? 'Escolha uma categoria' : 'Clique no centro para voltar';
+    const title = sp?.kind === 'cards' ? 'Carta' : this.buyCat < 0 ? 'Loja' : this.cats[this.buyCat];
+    const idle = sp?.kind === 'cards' ? 'Escolha seu equipamento' : this.buyCat < 0 ? 'Escolha uma categoria' : 'Clique no centro para voltar';
     this.buyEl.style.setProperty('--bw-font', n > 7 ? '15px' : n > 5 ? '17px' : '20px');
     this.buyEl.innerHTML = `<div class="bw-wrap">
       <svg class="bw" viewBox="-260 -260 520 520">${wedges}<circle class="bw-center ${this.buyCat >= 0 ? 'back' : ''}" r="${R0 - 6}"/></svg>
       <div class="bw-mid">
         <div class="bw-title">${esc(title)}</div>
-        <div class="bw-money">$${money}</div>
+        <div class="bw-money">${sp ? '' : `$${money}`}</div>
         <div class="bw-info">${idle}</div>
       </div>
       <div class="bw-foot"><span class="bw-left">${left}</span><span>Teclas 1–${n}${this.buyCat >= 0 ? ' · 0 volta' : ''} · B ou Esc fecha</span></div>
@@ -437,6 +450,8 @@ export class Hud {
         e.stopPropagation();
         const [kind, v] = g.dataset.act!.split(':');
         if (kind === 'cat') this.enterCat(Number(v));
+        else if (kind === 'card') this.onCard(Number(v));
+        else if (kind === 'rnd') this.onRandom();
         else this.onBuy(v as BuyItemId);
       });
     });
@@ -462,9 +477,10 @@ export class Hud {
     let body: string;
     if (mode?.ffa) {
       // todos contra todos: uma tabela só, ordenada por abates
-      const all = s.players.slice().sort((a, b) => b.k - a.k || a.d - b.d).map((p, i) =>
-        `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${i + 1}º</td><td class="nm">${esc(p.n)}</td><td class="mo">${p.bot ? 'BOT' : p.ping}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
-      body = `<div class="sb-ffa"><table><tr><th class="pg">#</th><th class="nm">Jogador</th><th class="mo">Ping</th><th>K</th><th>A</th><th>D</th></tr>${all}</table></div>`;
+      // ordenado por pontos (cada arma vale um pouco diferente; a arma bônus vale +50%)
+      const all = s.players.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d).map((p, i) =>
+        `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${i + 1}º</td><td class="nm">${esc(p.n)}</td><td class="mo">${p.bot ? 'BOT' : p.ping}</td><td><b>${p.pts}</b></td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
+      body = `<div class="sb-ffa"><table><tr><th class="pg">#</th><th class="nm">Jogador</th><th class="mo">Ping</th><th>Pts</th><th>K</th><th>A</th><th>D</th></tr>${all}</table></div>`;
     } else body = `${team('CT', 'Contra-Terroristas', s.round.sCT)}${team('T', 'Terroristas', s.round.sT)}`;
     const html = `<div class="sb-head"><b>${esc(mapName)}</b><span>${esc(sub)}</span></div>${body}`;
     if (this.cache['sb'] !== html) { this.cache['sb'] = html; this.scoreEl.innerHTML = html; }

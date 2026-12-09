@@ -61,6 +61,8 @@ export interface Settings extends GfxCore {
   vmY: number; // viewmodel_offset_y
   vmZ: number; // viewmodel_offset_z
   vmBob: number; // cl_bob (0..1)
+  /** Mata-mata: sortear armas a cada renascimento (o padrão do CS2 é desligado) */
+  dmRandom: boolean;
 }
 
 export const GFX_PRESETS: Record<Exclude<GfxPreset, 'custom'>, GfxCore> = {
@@ -116,6 +118,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vmY: 1,
   vmZ: -1,
   vmBob: 1,
+  dmRandom: false,
 };
 
 /** Aplica uma predefinição global (não mexe em brilho, FPS e viewmodel). */

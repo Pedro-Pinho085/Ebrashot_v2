@@ -5,6 +5,8 @@ import type { Cmd } from '../shared/player';
 import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, SquadState, SquadTeam } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
 
+export interface Prefs { dmRandom: boolean; skins: Record<string, string> }
+
 export interface Connection {
   offline: boolean;
   rtt: number;
@@ -19,6 +21,10 @@ export interface Connection {
   sendCmd(c: Cmd): void;
   buy(item: BuyItemId): void;
   setTeam(t: Team): void;
+  /** Retomada: escolhe a carta de equipamento. */
+  chooseCard(i: number): void;
+  /** Envia preferências (armas aleatórias no Mata-mata, skins). */
+  setPrefs(p: Prefs): void;
   /** Chamado a cada tick de simulação do cliente (64 Hz). */
   tick(): void;
   close(): void;
@@ -187,6 +193,7 @@ export class WsConnection implements Connection {
         this.out = [];
         this.attach(ws);
         this.remember();
+        if (this.prefs) this.setPrefs(this.prefs); // o servidor esquece as preferências de quem caiu? reenviamos por garantia
         this.onStatus('online');
       } catch (err) {
         const gone = (err as { gone?: boolean }).gone;
@@ -247,6 +254,9 @@ export class WsConnection implements Connection {
   sendCmd(c: Cmd) { if (!this.reconnecting) this.out.push(c); }
   buy(item: BuyItemId) { this.send({ t: 'buy', item }); }
   setTeam(t: Team) { this.send({ t: 'team', team: t }); }
+  chooseCard(i: number) { this.send({ t: 'card', i }); }
+  private prefs: Prefs | null = null;
+  setPrefs(p: Prefs) { this.prefs = p; this.send({ t: 'pref', dmRandom: p.dmRandom, skins: p.skins }); }
   tick() {
     this.tickN++;
     if (this.out.length && (this.tickN % 2 === 0 || this.out.length > 3)) {

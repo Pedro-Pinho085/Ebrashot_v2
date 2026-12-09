@@ -12,14 +12,16 @@ import { type WeaponId, WEAPONS, patternAt } from '../shared/weapons';
 import { World } from '../shared/world';
 import type { GameAudio } from './audio';
 import { Hud } from './hud/hud';
-import { Input, isTouch } from './input/input';
+import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
 import { buildMapMesh } from './render/mapMesh';
 import { textures } from './render/textures';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
-import type { Settings } from './settings';
+import { type Settings, saveSettings } from './settings';
+import { type SkinWallet, loadWallet, payMatch } from './skinStore';
+import { matchPoints } from '../shared/skins';
 
 interface BufEntry { tick: number; players: Map<number, PlayerNet>; gr: Map<number, GrenadeNet> }
 
@@ -263,14 +265,27 @@ export class Game {
     this.bombObj.traverse((o) => { o.castShadow = true; });
     this.bombLed = this.bombObj.getObjectByName('led') ?? null;
     this.scene.add(this.bombObj);
-    this.hud.onBuy = (item) => this.conn.buy(item);
+    this.hud.onBuy = (item) => {
+      this.conn.buy(item);
+      // comprar arma no Mata-mata desliga o sorteio (igual ao servidor)
+      if (this.mode.buy === 'free' && this.settings.dmRandom) { this.settings.dmRandom = false; saveSettings(this.settings); }
+    };
     this.hud.onBuyClose = () => this.relock();
+    this.hud.onCard = (i) => this.conn.chooseCard(i);
+    this.hud.onRandom = () => {
+      this.settings.dmRandom = !(this.me?.dmRnd ?? this.settings.dmRandom);
+      saveSettings(this.settings);
+      this.sendPrefs();
+      this.hud.toast(this.settings.dmRandom ? 'Armas aleatórias LIGADAS (valem no próximo renascimento)' : 'Armas aleatórias DESLIGADAS');
+    };
+    this.wallet = loadWallet();
     this.clickEl = document.createElement('div');
     this.clickEl.className = 'click-to-play';
     this.clickEl.innerHTML = '<div>Clique para jogar</div><small>WASD mover · Mouse mirar · B comprar · Tab placar · Esc menu</small>';
     this.clickEl.onclick = () => this.relock();
     document.getElementById('hud')!.appendChild(this.clickEl);
     this.conn.onSnapshot = (s) => this.onSnapshot(s);
+    this.sendPrefs();
     this.conn.onClose = (r) => this.exit(r);
     this.conn.onStatus = (st) => {
       if (st === 'reconnecting') {
@@ -295,7 +310,7 @@ export class Game {
   };
 
   private relock() {
-    if (!this.mobile && !document.pointerLockElement) this.renderer.domElement.requestPointerLock?.();
+    if (!this.mobile && !document.pointerLockElement) lockPointer(this.renderer.domElement);
   }
 
   private resize() {
@@ -762,6 +777,7 @@ export class Game {
       }
       case 'matchEnd': {
         const me = this.snap?.players.find((p) => p.id === this.snap?.you);
+        this.payout(e.win);
         if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
         else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
         break;
@@ -818,10 +834,17 @@ export class Game {
       if (this.mode.id === 'armsrace') {
         const lvl = me.lvl ?? 0;
         const next = ARMS_RACE[lvl + 1];
-        hint = `Arma ${lvl + 1}/${ARMS_RACE.length}${next ? ` · próxima: ${WEAPONS[next].name}` : ' · mate com a faca para vencer!'}`;
+        hint = `Arma ${lvl + 1}/${ARMS_RACE.length} · ${me.lk ?? 0}/2 abates${next ? ` · próxima: ${next === 'knife' ? 'Faca dourada' : WEAPONS[next].name}` : ' · mate com a faca para vencer!'}`;
+      }
+      if (this.mode.id === 'deathmatch') {
+        hint = me.bonus ? `Arma bônus: ${WEAPONS[me.bonus].name} (+50% pontos)` : '';
+        if (me.buyNow && !this.hud.buyOpen) hint = this.mobile ? 'Toque em $ para escolher suas armas' : 'B: escolher armas (trocam na hora até o 1º tiro)';
       }
       if (snap.bomb.st === 'planted' && this.team === 'CT' && Math.hypot(snap.bomb.x - st.pos.x, snap.bomb.z - st.pos.z) < 2.2) hint = this.mobile ? 'Segure USAR para desarmar' : 'Segure E para desarmar';
-      if (me.canBuy && !this.hud.buyOpen && snap.round.phase === 'freeze') hint = this.mobile ? 'Toque em $ para comprar' : 'Pressione B para comprar';
+      if (me.canBuy && !this.hud.buyOpen && snap.round.phase === 'freeze') {
+        hint = this.mode.retake ? (this.mobile ? 'Toque em $ para escolher sua carta' : 'Pressione B para escolher sua carta')
+          : this.mobile ? 'Toque em $ para comprar' : 'Pressione B para comprar';
+      }
     }
     let spectating = '';
     if (!alive && snap) {
@@ -853,6 +876,7 @@ export class Game {
       fps: this.settings.showFps ? this.fps : 0, ping: Math.round(this.conn.rtt),
       spreadPx, recoilX, recoilY, weaponGapPx, specActive,
     }, snap);
+    if (this.hud.buyOpen) this.hud.buySpecial = this.buySpecial();
     if (this.hud.buyOpen && me && snap && this.team) this.hud.renderBuy(this.team, me.money, me.armor, me.helmet, snap.round.buyLeft, this.mode.buy === 'free');
     if (this.hud.buyOpen && me && !me.canBuy) { this.hud.closeBuy(); this.relock(); }
     if (snap && st) {
@@ -870,12 +894,48 @@ export class Game {
     else this.openPause();
   }
 
+  /** Carteira de skins (pontos ganhos por partida). */
+  private wallet!: SkinWallet;
+  private matchesEnded = 0;
+  private readonly sessionKey = Math.random().toString(36).slice(2, 8);
+
+  private sendPrefs() {
+    this.conn.setPrefs({ dmRandom: this.settings.dmRandom, skins: { ...this.wallet.equip } as Record<string, string> });
+  }
+
+  /** Paga os pontos de skin ao fim da partida. */
+  private payout(win: string) {
+    const snap = this.snap;
+    const me = snap?.players.find((p) => p.id === snap.you);
+    if (!snap || !me) return;
+    let podium = 0;
+    if (this.mode.ffa || this.mode.id === 'armsrace') {
+      const rank = snap.players.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d).findIndex((p) => p.id === me.id);
+      podium = rank + 1;
+    }
+    const won = this.mode.respawn ? podium === 1 : win === this.team;
+    const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
+    if (payMatch(this.wallet, `${this.sessionKey}:${this.matchesEnded++}`, pts)) {
+      this.hud.feedMsg(`+${pts} pontos de skin (total ${this.wallet.points})`);
+    }
+  }
+
+  /** Roda de compra: cartas na Retomada, botão de armas aleatórias no Mata-mata. */
+  private buySpecial(): Hud['buySpecial'] {
+    const me = this.me;
+    if (!me) return null;
+    if (this.mode.retake) return { kind: 'cards', cards: me.cards ?? [], card: me.card ?? 0 };
+    if (this.mode.buy === 'free') return { kind: 'dm', rnd: !!me.dmRnd, now: !!me.buyNow };
+    return null;
+  }
+
   private toggleBuy() {
     if (this.pauseEl) return;
     if (this.hud.buyOpen) { this.hud.closeBuy(); this.relock(); return; }
     const me = this.me;
     if (!me || !this.team || !this.snap) return;
-    if (!me.canBuy) { this.hud.toast('Fora da zona ou do tempo de compra'); this.audio.ui('deny'); return; }
+    if (!me.canBuy) { this.hud.toast(this.mode.retake ? 'A carta só pode ser trocada no congelamento' : 'Fora da zona ou do tempo de compra'); this.audio.ui('deny'); return; }
+    this.hud.buySpecial = this.buySpecial();
     this.hud.openBuy(this.team, me.money, me.armor, me.helmet, this.snap.round.buyLeft, this.mode.buy === 'free');
     if (document.pointerLockElement) document.exitPointerLock();
   }

@@ -549,6 +549,14 @@ export function attachGameServer(http: Server) {
           }
           break;
 
+        case 'card':
+          if (client && client.room.match && client.playerId && typeof msg.i === 'number') client.room.match.chooseCard(client.playerId, msg.i);
+          break;
+
+        case 'pref':
+          if (client && client.room.match && client.playerId) client.room.match.setPrefs(client.playerId, { dmRandom: msg.dmRandom, skins: msg.skins });
+          break;
+
         case 'team':
           if (client && client.room.match && client.playerId && (msg.team === 'T' || msg.team === 'CT')) {
             client.room.match.setTeam(client.playerId, msg.team);

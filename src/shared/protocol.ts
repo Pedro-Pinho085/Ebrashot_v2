@@ -14,9 +14,20 @@ export interface PlayerNet {
   yw: number; pt: number; dk: number; w: WeaponId;
   hp: number; ar: number; hm: boolean; kit: boolean; mo: number;
   k: number; d: number; as: number; c4: boolean; sp: boolean; ping: number;
+  /** pontos do Mata-mata */
+  pts: number;
+  /** skin da arma na mão ('' = padrão) */
+  sk: string;
 }
 
-export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number }
+export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number;
+  /** abates no nível atual (Corrida Armamentista) */
+  lk: number;
+  /** Retomada: cartas oferecidas (só no congelamento) e a escolhida */
+  cards: string[]; card: number;
+  /** Mata-mata: armas aleatórias ligadas, arma bônus atual e se a compra ainda troca a arma na hora */
+  dmRnd: boolean; bonus: WeaponId | ''; buyNow: boolean;
+}
 
 export interface GrenadeNet { id: number; g: GrenadeId; x: number; y: number; z: number }
 export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number }
@@ -138,6 +149,10 @@ export type ClientMsg =
   | { t: 'squad_kick'; id: number }
   | { t: 'cmd'; c: Cmd[] }
   | { t: 'buy'; item: BuyItemId }
+  /** Retomada: escolhe a carta i */
+  | { t: 'card'; i: number }
+  /** preferências: armas aleatórias no Mata-mata e skins equipadas */
+  | { t: 'pref'; dmRandom?: boolean; skins?: Record<string, string> }
   | { t: 'team'; team: Team }
   | { t: 'ping'; ts: number; rtt?: number }
   | { t: 'chat'; text: string };
