@@ -18,7 +18,22 @@ export interface PlayerNet {
   pts: number;
   /** skin da arma na mão ('' = padrão) */
   sk: string;
+  /** dano total causado na partida (ADR = dm / rounds) e MVPs */
+  dm: number; mv: number;
 }
+
+/** Linha do relatório de dano do round (CS imprime no console; aqui vai para um painel). */
+export interface DmgRow { id: number; n: string; tm: Team; given: number; gh: number; taken: number; th: number }
+
+/** Estatísticas de um jogador no fim da partida. */
+export interface MatchStat {
+  id: number; n: string; tm: Team; bot: boolean; k: number; d: number; a: number;
+  /** dano médio por round, % de abates com headshot, MVPs, dano de utilitários, inimigos cegados, primeiros abates */
+  adr: number; hs: number; mvp: number; ud: number; ef: number; fk: number; pts: number;
+}
+
+/** Um round já jogado: lado vencedor e motivo. */
+export interface RoundHist { w: Team; r: 'elim' | 'bomb' | 'defuse' | 'time' | 'rescue' | 'surrender' }
 
 export interface MePriv { st: PlayerState; money: number; hp: number; armor: number; helmet: boolean; kit: boolean; plantP: number; defuseP: number; canBuy: boolean; flashEnd: number; lvl: number; respawnIn: number;
   /** abates no nível atual (Corrida Armamentista) */
@@ -49,7 +64,12 @@ export type GameEvent =
   | { e: 'decoy'; p: V3; w: WeaponId }
   | { e: 'impact'; p: V3; n: V3; m: Mat; id: number }
   | { e: 'hit'; att: number; vic: number; dmg: number; hg: number; p: V3; armor: boolean }
-  | { e: 'kill'; k: number; v: number; w: WeaponId | 'bomb' | 'world'; hs: boolean; wb: boolean }
+  /** as: quem deu assistência; fa: assistência de flash; ns: sem luneta; sm: através da fumaça; bl: o assassino estava cego */
+  | { e: 'kill'; k: number; v: number; w: WeaponId | 'bomb' | 'world'; hs: boolean; wb: boolean; as?: number; fa?: number; ns?: boolean; sm?: boolean; bl?: boolean }
+  /** relatório de dano (ao morrer e no fim do round) */
+  | { e: 'dmgrep'; rows: DmgRow[] }
+  /** MVP do round */
+  | { e: 'mvp'; id: number; why: string }
   | { e: 'melee'; id: number; heavy: boolean; hit: boolean }
   | { e: 'throw'; id: number; g: GrenadeId }
   | { e: 'det'; g: GrenadeId | 'bomb'; p: V3 }
@@ -66,7 +86,7 @@ export type GameEvent =
   | { e: 'roundStart'; round: number }
   | { e: 'live' }
   | { e: 'roundEnd'; win: Team; reason: string }
-  | { e: 'matchEnd'; win: Team | 'draw'; best?: string }
+  | { e: 'matchEnd'; win: Team | 'draw'; best?: string; stats?: MatchStat[]; hist?: RoundHist[] }
   | { e: 'halftime' }
   | { e: 'msg'; text: string }
   | { e: 'buy'; ok: boolean; item: BuyItemId; reason?: string }

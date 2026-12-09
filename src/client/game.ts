@@ -734,7 +734,7 @@ export class Game {
       }
       case 'kill': {
         const k = this.playerName(e.k), v = this.playerName(e.v);
-        this.hud.kill(k, v, e.w, e.hs, e.wb, you);
+        this.hud.kill(e, (id) => this.playerName(id), you);
         if (e.k === you && e.v !== you) { this.hud.hit(e.hs, true); this.audio.killConfirm(); }
         if (e.v === you) {
           const p = this.predicted?.pos;
@@ -778,6 +778,7 @@ export class Game {
         const myTeam = this.snap?.team ?? 'T';
         this.input.yaw = this.conn.offline && this.me ? this.me.st.yaw : this.map.spawnYaw[myTeam]; this.input.pitch = 0;
         this.spectateId = 0; this.deathPos = null;
+        if (e.round === 1) this.hud.closeEnd();
         for (const m of this.models.values()) m.deadT = 0;
         this.visOffset.set(0, 0, 0);
         if (this.predicted) this.prevPred = clonePlayerState(this.predicted);
@@ -795,6 +796,19 @@ export class Game {
         this.payout(e.win);
         if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
         else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
+        if (e.stats) {
+          const title = this.mode.ffa ? (e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`)
+            : e.win === 'draw' ? 'Empate' : `${e.win === 'T' ? 'Terroristas' : 'Contra-Terroristas'} vencem · ${this.snap?.round.sT ?? 0}–${this.snap?.round.sCT ?? 0}`;
+          const stats = e.stats, hist = e.hist ?? [];
+          // espera o banner sumir antes de abrir a tabela
+          window.setTimeout(() => { if (this.running) this.hud.endScreen(stats, hist, { you, ffa: this.mode.ffa, respawn: this.mode.respawn, title, cls: e.win === 'draw' || this.mode.ffa ? '' : e.win }); }, 2500);
+        }
+        break;
+      }
+      case 'dmgrep': this.hud.dmgReport(e.rows, this.team); break;
+      case 'mvp': {
+        const p = this.playerName(e.id);
+        if (p) this.hud.bannerAppend(`<small class="mvp-line">★ MVP: ${p.n.replace(/[<>&]/g, '')} (${e.why})</small>`);
         break;
       }
       case 'halftime': this.hud.banner('INTERVALO<small>Troca de lados</small>', '', 4); break;

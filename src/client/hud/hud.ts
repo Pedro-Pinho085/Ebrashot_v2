@@ -1,7 +1,7 @@
 import type { Team } from '../../shared/constants';
 import type { MapData } from '../../shared/map';
 import type { V3 } from '../../shared/math';
-import type { PlayerNet, Snapshot } from '../../shared/protocol';
+import type { DmgRow, GameEvent, MatchStat, PlayerNet, RoundHist, Snapshot } from '../../shared/protocol';
 import { type CrosshairCfg, drawCrosshair } from '../crosshair';
 import { type BuyItemId, SHOP, type ShopEntry, WEAPONS, priceFor } from '../../shared/weapons';
 import { MAP_LIST } from '../../shared/maps';
@@ -321,12 +321,20 @@ export class Hud {
     d.classList.toggle('neg', amount < 0);
   }
 
-  kill(killer: PlayerNet | undefined, victim: PlayerNet | undefined, weapon: string, hs: boolean, wb: boolean, youId: number) {
-    const k = killer ? `<span class="${killer.tm}">${esc(killer.n)}</span>` : '';
-    const v = victim ? `<span class="${victim.tm}">${esc(victim.n)}</span>` : '';
+  kill(e: Extract<GameEvent, { e: 'kill' }>, find: (id: number) => PlayerNet | undefined, youId: number) {
+    const killer = find(e.k), victim = find(e.v);
+    const name = (p: PlayerNet | undefined) => (p ? `<span class="${p.tm}">${esc(p.n)}</span>` : '');
+    const assist = e.as ?? e.fa;
+    const helper = assist ? find(assist) : undefined;
+    // assistência: "+ nome" (com ícone de flash quando foi a flash que ajudou)
+    const k = name(killer) + (helper ? ` <small class="kf-as">+ ${e.fa === assist ? '<i title="assistência de flash">✸</i> ' : ''}${name(helper)}</small>` : '');
+    const v = name(victim);
+    const weapon = e.w;
     const wn = weapon === 'bomb' ? 'C4' : weapon === 'world' ? '☠' : WEAPONS[weapon as keyof typeof WEAPONS]?.name ?? weapon;
-    const row = el('div', 'kf-row' + (killer?.id === youId || victim?.id === youId ? ' me' : ''),
-      `${k}<span class="kf-w">${wn}${wb ? ' <i>⟂</i>' : ''}${hs ? ' <i>◉</i>' : ''}</span>${v}`);
+    const tags = (e.bl ? ' <i title="estava cego">◐</i>' : '') + (e.ns ? ' <i title="sem luneta">⊘</i>' : '') + (e.sm ? ' <i title="através da fumaça">☁</i>' : '')
+      + (e.wb ? ' <i title="atravessou parede">⟂</i>' : '') + (e.hs ? ' <i title="headshot">◉</i>' : '');
+    const mine = e.k === youId || e.v === youId || assist === youId;
+    const row = el('div', 'kf-row' + (mine ? ' me' : ''), `${k}<span class="kf-w">${wn}${tags}</span>${v}`);
     this.killfeed.prepend(row);
     while (this.killfeed.children.length > 6) this.killfeed.lastChild!.remove();
     setTimeout(() => row.remove(), 7000);
@@ -460,13 +468,54 @@ export class Hud {
   }
 
   // ---------------------------------------------------------------- placar
+  /** Relatório de dano: quanto você deu e levou de cada jogador neste round. */
+  private dmgRepEl: HTMLElement | null = null;
+  private dmgRepTimer = 0;
+  dmgReport(rows: DmgRow[], you: Team | null) {
+    if (!this.dmgRepEl) { this.dmgRepEl = el('div', 'dmg-report'); this.root.appendChild(this.dmgRepEl); }
+    if (!rows.length) { this.dmgRepEl.classList.remove('on'); return; }
+    const line = (r: DmgRow) => `<tr><td class="nm ${r.tm}">${esc(r.n)}${r.tm === you ? ' <small>(aliado)</small>' : ''}</td>`
+      + `<td class="g">${r.given ? `${Math.round(r.given)} <small>em ${r.gh}</small>` : '—'}</td>`
+      + `<td class="t">${r.taken ? `${Math.round(r.taken)} <small>em ${r.th}</small>` : '—'}</td></tr>`;
+    this.dmgRepEl.innerHTML = `<div class="dr-head">Relatório de dano</div><table><tr><th></th><th>Causado</th><th>Recebido</th></tr>${rows.slice(0, 10).map(line).join('')}</table>`;
+    this.dmgRepEl.classList.add('on');
+    clearTimeout(this.dmgRepTimer);
+    this.dmgRepTimer = window.setTimeout(() => this.dmgRepEl?.classList.remove('on'), 7000);
+  }
+
+  /** Acrescenta uma linha ao banner que está na tela (ex.: MVP no fim do round). */
+  bannerAppend(html: string) { if (this.bannerT > 0) this.bannerEl.insertAdjacentHTML('beforeend', html); }
+
+  /** Tela de fim de partida: estatísticas de todos, MVP e histórico dos rounds. */
+  private endEl: HTMLElement | null = null;
+  endScreen(stats: MatchStat[], hist: RoundHist[], o: { you: number; ffa: boolean; respawn: boolean; title: string; cls: string }) {
+    this.closeEnd();
+    const sorted = stats.slice().sort((a, b) => (o.ffa ? b.pts - a.pts : 0) || b.k - a.k || b.adr - a.adr || a.d - b.d);
+    const best = sorted[0];
+    const head = `<tr><th class="nm">Jogador</th>${o.ffa ? '<th>Pts</th>' : ''}<th>K</th><th>A</th><th>D</th><th>${o.respawn ? 'Dano' : 'ADR'}</th><th>HS%</th>${o.respawn ? '' : '<th>MVP</th><th>1º abate</th>'}<th>Util.</th><th>Cegou</th></tr>`;
+    const row = (p: MatchStat) => `<tr class="${p.id === o.you ? 'me' : ''}"><td class="nm ${o.ffa ? '' : p.tm}">${p === best ? '<b class="es-star">★</b> ' : ''}${esc(p.n)}${p.bot ? ' <small>BOT</small>' : ''}</td>`
+      + `${o.ffa ? `<td><b>${p.pts}</b></td>` : ''}<td>${p.k}</td><td>${p.a}</td><td>${p.d}</td><td>${p.adr}</td><td>${p.hs}%</td>`
+      + `${o.respawn ? '' : `<td>${p.mvp ? `★${p.mvp}` : ''}</td><td>${p.fk}</td>`}<td>${p.ud}</td><td>${p.ef}</td></tr>`;
+    const tables = o.ffa ? `<table>${head}${sorted.map(row).join('')}</table>`
+      : (['CT', 'T'] as Team[]).map((t) => `<div class="es-team ${t}"><b>${t === 'T' ? 'Terroristas' : 'Contra-Terroristas'}</b><table>${head}${sorted.filter((p) => p.tm === t).map(row).join('')}</table></div>`).join('');
+    const why: Record<string, string> = { elim: '✕', bomb: '✹', defuse: '✂', time: '⏱', rescue: '⚑', surrender: '⚐' };
+    const strip = hist.length ? `<div class="es-hist">${hist.map((h, i) => `<i class="${h.w}" title="Round ${i + 1}: ${h.w === 'T' ? 'TR' : 'CT'}">${why[h.r] ?? ''}</i>`).join('')}</div>` : '';
+    const e = el('div', 'end-screen', `<div class="es-box"><div class="es-title ${o.cls}">${o.title}</div>${strip}${tables}
+      <div class="es-foot"><small>A próxima partida começa sozinha</small><button type="button" class="ghost" data-a="close">Fechar</button></div></div>`);
+    (e.querySelector('[data-a=close]') as HTMLButtonElement).onclick = () => this.closeEnd();
+    this.root.appendChild(e);
+    this.endEl = e;
+  }
+  closeEnd() { this.endEl?.remove(); this.endEl = null; }
+
   showScore(on: boolean) { this.scoreOpen = on; this.scoreEl.classList.toggle('on', on); this.cache['sb'] = ''; }
 
   private renderScoreboard(s: Snapshot) {
     const econ = MODES[s.round.mode]?.buy === 'econ';
+    const played = Math.max(1, s.round.phase === 'post' || s.round.phase === 'over' ? s.round.round : s.round.round - 1);
     const rows = (t: Team) => s.players.filter((p) => p.tm === t).sort((a, b) => b.k - a.k || a.d - b.d).map((p) =>
-      `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${p.bot ? 'BOT' : p.ping}</td><td class="nm">${p.a ? '' : '<i class="skull">☠</i>'}${esc(p.n)}${p.c4 ? ' <b class="c4t">C4</b>' : ''}</td><td class="mo">${p.tm === s.team && econ ? '$' + p.mo : ''}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
-    const head = `<tr><th class="pg">Ping</th><th class="nm">Jogador</th><th class="mo">${econ ? 'Dinheiro' : ''}</th><th>K</th><th>A</th><th>D</th></tr>`;
+      `<tr class="${p.a ? '' : 'dead'} ${p.id === s.you ? 'me' : ''}"><td class="pg">${p.bot ? 'BOT' : p.ping}</td><td class="nm">${p.a ? '' : '<i class="skull">☠</i>'}${esc(p.n)}${p.c4 ? ' <b class="c4t">C4</b>' : ''}${p.mv ? ` <small class="mvp">★${p.mv}</small>` : ''}</td><td class="mo">${p.tm === s.team && econ ? '$' + p.mo : ''}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td><td>${Math.round(p.dm / played)}</td></tr>`).join('');
+    const head = `<tr><th class="pg">Ping</th><th class="nm">Jogador</th><th class="mo">${econ ? 'Dinheiro' : ''}</th><th>K</th><th>A</th><th>D</th><th>ADR</th></tr>`;
     const team = (t: Team, label: string, score: number) => {
       const alive = s.players.filter((p) => p.tm === t && p.a).length;
       return `<div class="sb-team ${t}"><div class="sb-score"><b>${score}</b><small>${label}</small><small>${alive} vivos</small></div><table>${head}${rows(t)}</table></div>`;
