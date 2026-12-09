@@ -1,10 +1,11 @@
 import { type SkinDef, isSkinId, skinById } from '../shared/skins';
 import { WEAPONS, type WeaponId } from '../shared/weapons';
+import { account } from './account';
 
 /**
  * Carteira de pontos e skins do jogador.
- * Fica no localStorage do navegador: não há conta nem servidor guardando isso,
- * então quem mexer no armazenamento local consegue se dar pontos. Skins são só visuais.
+ * Sem conta, fica no localStorage do navegador (quem mexer no armazenamento local consegue se dar pontos).
+ * Com conta, pontos e skins ficam no servidor e as compras passam pela API (ver account.ts).
  */
 export interface SkinWallet {
   points: number;
@@ -18,7 +19,14 @@ export interface SkinWallet {
 const KEY = 'ebrashot.skins.v1';
 const EMPTY: SkinWallet = { points: 150, owned: [], equip: {}, paid: [] };
 
+/** Carteira atual: a da conta (servidor) se estiver logado, senão a deste navegador. */
 export function loadWallet(): SkinWallet {
+  const acc = account();
+  if (acc) return { points: acc.points, owned: acc.owned.slice(), equip: { ...acc.equip }, paid: [] };
+  return loadLocalWallet();
+}
+
+export function loadLocalWallet(): SkinWallet {
   try {
     const o = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     if (o && typeof o === 'object') {

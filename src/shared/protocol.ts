@@ -179,10 +179,11 @@ export interface PublicRoomInfo {
 // --- mensagens de rede
 export type ClientMsg =
   | { t: 'list' }
-  | { t: 'join'; room: string; name: string; team?: SquadTeam; bots?: number; diff?: number; mode?: ModeId; map?: MapId; rounds?: number }
-  | { t: 'create_squad'; name: string; title?: string; cfg?: Partial<SquadConfig> }
+  /** auth: token da conta (opcional; sem ele joga como convidado) */
+  | { t: 'join'; room: string; name: string; team?: SquadTeam; bots?: number; diff?: number; mode?: ModeId; map?: MapId; rounds?: number; auth?: string }
+  | { t: 'create_squad'; name: string; title?: string; cfg?: Partial<SquadConfig>; auth?: string }
   /** token: volta para a vaga após cair; rejoin: só reconecta, nunca entra como jogador novo */
-  | { t: 'join_squad'; code: string; name: string; token?: string; rejoin?: boolean }
+  | { t: 'join_squad'; code: string; name: string; token?: string; rejoin?: boolean; auth?: string }
   | { t: 'squad_team'; team: SquadTeam }
   | { t: 'squad_ready'; ready: boolean }
   | { t: 'squad_cfg'; cfg: Partial<SquadConfig> }
@@ -216,6 +217,8 @@ export type ServerMsg =
   | { t: 'squad'; s: SquadState }
   | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId; token: string }
   | { t: 'kicked'; reason: string }
+  /** resultado da partida para a conta: pontos, variação de rating e o perfil atualizado */
+  | { t: 'account'; pts: number; delta: number; rating: number; tier: string; ranked: boolean; points: number; penalty?: number }
   | { t: 'spectating'; code: string; room: string; mode: ModeId; map: MapId; delay: number }
   | { t: 'snap'; s: Snapshot }
   | { t: 'pong'; ts: number }

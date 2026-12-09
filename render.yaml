@@ -12,3 +12,9 @@ services:
     startCommand: npm start
     healthCheckPath: /health
     autoDeployTrigger: commit
+    envVars:
+      # Contas e ranking: o disco do plano grátis é apagado a cada deploy/reinício.
+      # Para guardar de verdade, crie um Postgres grátis (ex.: Neon ou Supabase) e cole a connection string aqui.
+      # Vazio = contas num arquivo local, que some no próximo deploy.
+      - key: DATABASE_URL
+        sync: false

@@ -3,6 +3,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { flushAccounts, handleApi, initAccounts } from './accounts';
 import { attachGameServer } from './rooms';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'dist');
@@ -15,6 +16,7 @@ const MIME: Record<string, string> = {
 const server = createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
   if (urlPath === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return; }
+  if (urlPath.startsWith('/api/')) { void handleApi(req, res, urlPath); return; }
   let file = normalize(join(root, urlPath));
   if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, 'index.html');
@@ -29,6 +31,12 @@ const server = createServer((req, res) => {
 
 attachGameServer(server);
 const HOST = process.env.HOST ?? '0.0.0.0';
+await initAccounts();
 server.listen(PORT, HOST, () => {
   console.log(`Ebrashot rodando em http://localhost:${PORT}  (WebSocket: ws://localhost:${PORT}/ws)`);
 });
+
+// grava as contas pendentes antes de desligar (o Render manda SIGTERM no deploy)
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => { void Promise.resolve(flushAccounts()).finally(() => process.exit(0)); });
+}

@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { defineConfig } from 'vite';
+import { handleApi, initAccounts } from './server/accounts';
 import { attachGameServer } from './server/rooms';
 
 // No modo dev o servidor multiplayer roda acoplado ao próprio Vite (mesma porta, rota /ws).
@@ -22,6 +23,12 @@ export default defineConfig({
       name: 'ebrashot-game-server',
       configureServer(server) {
         if (server.httpServer) attachGameServer(server.httpServer as Server);
+        // contas em dev: grava em ./data (fora do git)
+        void initAccounts();
+        server.middlewares.use((req, res, next) => {
+          const path = (req.url ?? '').split('?')[0];
+          if (path.startsWith('/api/')) void handleApi(req, res, path); else next();
+        });
       },
     },
   ],

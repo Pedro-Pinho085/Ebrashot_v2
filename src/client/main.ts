@@ -7,6 +7,8 @@ import { isTouch, requestGyroPermission } from './input/input';
 import { type Action, BIND_GROUPS, keyLabel, resolveBinds } from './input/binds';
 import { MenuScene } from './menuScene';
 import { buySkin, equipSkin, loadWallet } from './skinStore';
+import * as Acc from './account';
+import { tierColor } from '../shared/ranks';
 import { SKINS, SKIN_TIERS, skinById } from '../shared/skins';
 import {
   type Connection, SquadSession, WsConnection, defaultServerUrl, listRooms, loadRejoin, normalizeSquadCode, saveRejoin, squadInviteUrl,
@@ -32,7 +34,7 @@ const app = document.getElementById('app')!;
 const menu = document.getElementById('menu')!;
 
 const TITLES: Record<string, string> = {
-  'scr-main': 'Início', 'scr-skins': 'Skins', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
+  'scr-main': 'Início', 'scr-skins': 'Skins', 'scr-account': 'Conta & Ranking', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
 };
 let current = 'scr-main';
 let xhBack = 'scr-main';
@@ -45,10 +47,11 @@ function show(id: string) {
   const navActive = id === 'scr-squad' ? 'scr-play' : id;
   menu.querySelectorAll<HTMLElement>('.topnav [data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === navActive));
   menu.dataset.screen = id;
+  if (id === 'scr-account') openAccount();
   const t = menu.querySelector('.tb-title');
   if (t) t.textContent = TITLES[id] ?? '';
   const nm = menu.querySelector('.tb-name');
-  if (nm) nm.textContent = settings.name || 'Jogador';
+  if (nm) nm.textContent = Acc.account()?.name ?? (settings.name || 'Jogador');
   fillSettings();
   menu.classList.add('on');
   syncScene();
@@ -106,6 +109,8 @@ function renderSkins() {
   const w = settings.menuWeapon;
   const firearm = WEAPONS[w].slot <= 1;
   (menu.querySelector('.sk-pts') as HTMLElement).textContent = `${wallet.points} pts`;
+  const note = menu.querySelector('.sk-where');
+  if (note) note.textContent = Acc.account() ? `Pontos e skins salvos na conta ${Acc.account()!.name}.` : 'Sem conta, os pontos ficam só neste navegador: entre em "Conta" para guardar no servidor.';
   (menu.querySelector('.sk-wname') as HTMLElement).textContent = WEAPONS[w].name;
   const eq = wallet.equip[w] ?? '';
   if (!firearm) { grid.innerHTML = '<p class="sk-note">Skins valem para armas de fogo. Escolha outra arma.</p>'; return; }
@@ -175,6 +180,7 @@ menu.innerHTML = `
   <nav class="tn-tabs">
     <button data-go="scr-main"><b>⌂</b><span>Início</span></button>
     <button data-go="scr-skins"><b>◆</b><span>Skins</span></button>
+    <button data-go="scr-account"><b>★</b><span>Conta</span></button>
     <button data-go="scr-crosshair"><b>⌖</b><span>Mira</span></button>
     <button data-go="hud"><b>✥</b><span>HUD</span></button>
     <button data-go="scr-settings"><b>⚙</b><span>Configurações</span></button>
@@ -225,7 +231,17 @@ menu.innerHTML = `
     <div class="sk-head"><div><small>Loja de skins</small><b>Acabamentos de arma</b></div><span class="sk-pts"></span></div>
     <div class="sk-weapon"><button type="button" class="ghost sk-prev" title="Arma anterior">◀</button><span class="sk-wname"></span><button type="button" class="ghost sk-next" title="Próxima arma">▶</button></div>
     <div class="sk-grid"></div>
-    <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Skins são só visuais e aparecem para os outros jogadores online. Os pontos ficam salvos neste navegador.</p>
+    <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Skins são só visuais e aparecem para os outros jogadores online. <span class="sk-where"></span></p>
+  </div>
+</section>
+<section class="screen" id="scr-account">
+  <div class="acct">
+    <div class="acct-me"></div>
+    <div class="acct-lb">
+      <div class="acct-h">Ranking <small>top 50 por rating</small><button type="button" class="ghost acct-lb-ref" title="Atualizar">↻</button></div>
+      <div class="acct-lb-list"><p class="sk-note">Carregando...</p></div>
+      <p class="sk-note">Valem rating: Competitivo, Wingman e Resgate online, com jogadores com conta nos dois times. Contra bots ou convidados não muda o rating, mas soma estatísticas e pontos. Sair de uma ranqueada no meio custa 25 de rating e bloqueia ranqueadas por 5 min (dobra a cada abandono em 24 h, até 2 h).</p>
+    </div>
   </div>
 </section>
 <section class="screen" id="scr-play">
@@ -454,6 +470,14 @@ menu.querySelector('.sk-grid')!.addEventListener('click', (e) => {
   const id = card.dataset.skin!;
   const act = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
   const w = settings.menuWeapon;
+  if (act && Acc.account()) {
+    // com conta, compra e equipa no servidor
+    const op = act.dataset.act;
+    const run = op === 'buy' ? Acc.buySkinOnline(id).then(() => Acc.equipSkinOnline(w, id)) : Acc.equipSkinOnline(w, op === 'unequip' ? '' : id);
+    run.then(() => { audio.ui(op === 'buy' ? 'buy' : 'click'); skinPreview = null; applyAgent(); })
+      .catch((err: Error) => { audio.ui('deny'); alert(err.message); });
+    return;
+  }
   if (act?.dataset.act === 'buy') {
     const sk = skinById(id);
     const err = sk ? buySkin(wallet, sk) : 'Skin inválida';
@@ -467,6 +491,104 @@ menu.querySelector('.sk-grid')!.addEventListener('click', (e) => {
   applyAgent();
 });
 (menu.querySelector('.ag-next') as HTMLButtonElement).onclick = () => cycleAgentWeapon(1);
+
+// ----------------------------------------------------------- conta e ranking
+const acctMe = menu.querySelector('.acct-me') as HTMLElement;
+const acctLb = menu.querySelector('.acct-lb-list') as HTMLElement;
+/** perfil de outro jogador aberto pelo ranking (null = o próprio) */
+let viewing: Acc.PublicProfile | null = null;
+const tierBadge = (t: string) => `<span class="tier" style="--tc:${tierColor(t)}">${esc(t)}</span>`;
+
+function profileHtml(p: Acc.PublicProfile, mine: boolean) {
+  const kd = p.deaths ? (p.kills / p.deaths).toFixed(2) : String(p.kills);
+  const wr = p.matches ? Math.round((p.wins / p.matches) * 100) : 0;
+  const hist = p.history.length ? p.history.map((h) => `<li class="r-${h.result}"><b>${h.result}</b><span>${esc(MODES[h.mode as ModeId]?.name ?? h.mode)} · ${esc(h.map)}</span><span>${h.k}/${h.d}</span><span>${h.delta ? (h.delta > 0 ? '+' : '') + h.delta : '—'}</span><small>${new Date(h.at).toLocaleDateString()}</small></li>`).join('')
+    : '<li class="empty">Nenhuma partida online ainda</li>';
+  return `<div class="acct-card">
+    <div class="acct-id"><div><small>${mine ? 'Sua conta' : 'Perfil'}</small><b>${esc(p.name)}</b></div>${tierBadge(p.tier)}</div>
+    <div class="acct-rating"><b>${p.rating}</b><small>rating · pico ${p.peak}</small></div>
+    <div class="acct-stats">
+      <div><b>${p.matches}</b><small>Partidas</small></div><div><b>${wr}%</b><small>Vitórias</small></div><div><b>${kd}</b><small>K/D</small></div>
+      <div><b>${p.hs}%</b><small>Headshot</small></div><div><b>${p.adr}</b><small>ADR</small></div><div><b>${p.mvps}</b><small>MVPs</small></div>
+      <div><b>${p.kills}</b><small>Abates</small></div><div><b>${p.assists}</b><small>Assist.</small></div><div><b>${p.wins}-${p.losses}-${p.draws}</b><small>V-D-E</small></div>
+    </div>
+    <div class="acct-h">Últimas partidas</div><ul class="acct-hist">${hist}</ul>
+  </div>`;
+}
+
+function renderAccount() {
+  const me = Acc.account();
+  if (viewing) {
+    acctMe.innerHTML = profileHtml(viewing, false) + '<button type="button" class="ghost" data-acct="back">◀ Voltar</button>';
+    return;
+  }
+  if (!me) {
+    acctMe.innerHTML = `<form class="acct-card acct-login" autocomplete="on">
+      <div class="acct-id"><div><small>Conta</small><b>Entrar ou criar conta</b></div></div>
+      <p class="sk-note">Com conta você tem rating, estatísticas e histórico salvos no servidor, e seus pontos/skins valem em qualquer navegador. A conta é deste servidor (${esc(Acc.apiBase())}).</p>
+      <label>Nome<input name="name" maxlength="16" autocomplete="username" value="${esc(settings.name)}"></label>
+      <label>Senha<input name="password" type="password" maxlength="100" autocomplete="current-password"></label>
+      <div class="acct-btns"><button type="submit" class="primary" data-acct="login">ENTRAR</button><button type="button" class="ghost" data-acct="register">Criar conta</button></div>
+      <p class="acct-err"></p>
+    </form>`;
+    return;
+  }
+  const cd = me.cooldown > 0 ? `<p class="acct-ban">Suspenso de ranqueadas por abandono: ${Math.ceil(me.cooldown / 60)} min</p>` : '';
+  acctMe.innerHTML = profileHtml(me, true) + cd + `<div class="acct-btns"><span class="sk-pts">${me.points} pts</span><button type="button" class="ghost" data-go="scr-skins">Loja de skins</button><button type="button" class="ghost" data-acct="logout">Sair</button></div>`;
+}
+
+async function renderLeaderboard() {
+  try {
+    const top = await Acc.leaderboard();
+    const me = Acc.account()?.name;
+    acctLb.innerHTML = top.length ? `<table><thead><tr><th>#</th><th>Jogador</th><th>Rating</th><th>Partidas</th><th>K/D</th></tr></thead><tbody>${
+      top.map((r) => `<tr data-name="${esc(r.name)}" class="${r.name === me ? 'me' : ''}"><td>${r.pos}</td><td>${esc(r.name)} ${tierBadge(r.tier)}</td><td>${r.rating}</td><td>${r.matches}</td><td>${r.kd}</td></tr>`).join('')
+    }</tbody></table>` : '<p class="sk-note">Ninguém jogou partidas online com conta ainda.</p>';
+  } catch (err) { acctLb.innerHTML = `<p class="sk-note">Ranking indisponível: ${esc((err as Error).message)}</p>`; }
+}
+
+function openAccount() {
+  Acc.setAccountServer(getServerUrl());
+  viewing = null;
+  renderAccount();
+  void Acc.refresh().then(() => { if (current === 'scr-account') renderAccount(); });
+  void renderLeaderboard();
+}
+
+Acc.onAccountChange(() => {
+  if (current === 'scr-account') renderAccount();
+  renderSkins();
+  const nm = menu.querySelector('.tb-name');
+  if (nm) nm.textContent = Acc.account()?.name ?? (settings.name || 'Jogador');
+});
+
+acctMe.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('[data-acct]') as HTMLButtonElement | null;
+  if (!b) return;
+  const act = b.dataset.acct;
+  if (act === 'back') { viewing = null; renderAccount(); audio.ui('click'); return; }
+  if (act === 'logout') { void Acc.logout(); audio.ui('click'); return; }
+  if (act === 'login' || act === 'register') {
+    e.preventDefault();
+    const f = acctMe.querySelector('form') as HTMLFormElement;
+    const name = (f.elements.namedItem('name') as HTMLInputElement).value.trim();
+    const pw = (f.elements.namedItem('password') as HTMLInputElement).value;
+    const err = acctMe.querySelector('.acct-err') as HTMLElement;
+    err.textContent = act === 'login' ? 'Entrando...' : 'Criando conta...';
+    b.disabled = true;
+    (act === 'login' ? Acc.login(name, pw) : Acc.register(name, pw))
+      .then((p) => { settings.name = p.name; saveSettings(settings); audio.ui('buy'); void renderLeaderboard(); })
+      .catch((x: Error) => { err.textContent = x.message; audio.ui('deny'); })
+      .finally(() => { b.disabled = false; });
+  }
+});
+acctLb.addEventListener('click', (e) => {
+  const row = (e.target as HTMLElement).closest('tr[data-name]') as HTMLElement | null;
+  if (!row) return;
+  audio.ui('click');
+  Acc.publicProfile(row.dataset.name!).then((p) => { viewing = p; renderAccount(); }).catch(() => { /* */ });
+});
+(menu.querySelector('.acct-lb-ref') as HTMLButtonElement).onclick = () => { audio.ui('click'); void renderLeaderboard(); };
 
 // ----------------------------------------------------------- mira
 const xhEditor = createCrosshairEditor(menu.querySelector('.xh-root') as HTMLElement, () => settings.xh, (c) => { settings.xh = c; saveSettings(settings); });

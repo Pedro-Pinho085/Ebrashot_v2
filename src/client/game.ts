@@ -26,6 +26,7 @@ import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite,
 import { ViewModel } from './render/viewmodel';
 import { type Settings, saveSettings } from './settings';
 import { type SkinWallet, loadWallet, payMatch } from './skinStore';
+import { account, applyMatchResult, claimOffline } from './account';
 import { matchPoints } from '../shared/skins';
 
 interface BufEntry { tick: number; players: Map<number, PlayerNet>; gr: Map<number, GrenadeNet> }
@@ -310,6 +311,12 @@ export class Game {
     this.conn.onSnapshot = (s) => this.onSnapshot(s);
     this.sendPrefs();
     this.conn.onClose = (r) => this.exit(r);
+    this.conn.onAccount = (m) => {
+      applyMatchResult(m.points, m.rating, m.tier);
+      if (m.penalty) return; // abandono: a conexão já está fechando
+      const rk = m.ranked ? ` · rating ${m.rating} (${m.delta >= 0 ? '+' : ''}${m.delta})${m.tier ? ` ${m.tier}` : ''}` : '';
+      this.hud.feedMsg(`+${m.pts} pontos de skin${rk}`);
+    };
     this.conn.onStatus = (st) => {
       if (st === 'reconnecting') {
         this.hud.banner('RECONECTANDO...<small>Um bot joga no seu lugar enquanto isso</small>', '', 60);
@@ -1277,6 +1284,8 @@ export class Game {
 
   /** Paga os pontos de skin ao fim da partida. */
   private payout(win: string) {
+    // online com conta o servidor paga (e avisa por onAccount); treino não paga
+    if (this.mode.practice || (!this.conn.offline && account())) return;
     const snap = this.snap;
     const me = snap?.players.find((p) => p.id === snap.you);
     if (!snap || !me) return;
@@ -1287,6 +1296,12 @@ export class Game {
     }
     const won = this.mode.respawn ? podium === 1 : win === this.team;
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
+    if (account()) {
+      // contra bots com conta: credita na conta (o servidor limita por dia, já que não tem como conferir)
+      claimOffline(pts).then((r) => this.hud.feedMsg(r.got ? `+${r.got} pontos na conta` : 'Limite diário de pontos contra bots atingido'))
+        .catch((err: Error) => this.hud.feedMsg(`Pontos não creditados: ${err.message}`));
+      return;
+    }
     if (payMatch(this.wallet, `${this.sessionKey}:${this.matchesEnded++}`, pts)) {
       this.hud.feedMsg(`+${pts} pontos de skin (total ${this.wallet.points})`);
     }

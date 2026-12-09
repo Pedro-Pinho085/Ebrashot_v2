@@ -31,6 +31,9 @@ jobs:
       - name: Simular todos os modos em todos os mapas
         run: npm run sim -- all
 
+      - name: Contas, ranking e API
+        run: npm run test:accounts
+
       - name: Teste multiplayer (servidor real)
         run: |
           PORT=3000 npm start > server.log 2>&1 &

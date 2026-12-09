@@ -192,6 +192,8 @@ export class Match {
   private timeoutNext: Team | null = null;
   /** quem perdeu a vaga (servidor fecha a conexão). Sem isto (offline), ninguém é expulso. */
   onKick: ((id: number, reason: string) => void) | null = null;
+  /** Fim de partida (o servidor usa para gravar estatísticas e rating das contas). */
+  onMatchEnd: ((ev: Extract<GameEvent, { e: 'matchEnd' }>) => void) | null = null;
 
   constructor(public opts: MatchOptions) {
     this.mode = MODES[opts.mode ?? 'competitive'] ?? MODES.competitive;
@@ -1601,6 +1603,7 @@ export class Match {
   /** Eventos públicos para espectadores (null = ninguém assistindo). */
   specEv: GameEvent[] | null = null;
   broadcast(ev: GameEvent) {
+    if (ev.e === 'matchEnd') this.onMatchEnd?.(ev);
     for (const p of this.players.values()) if (!p.isBot) { p.events.push(ev); if (p.events.length > 400) p.events.splice(0, 100); }
     if (this.specEv) { this.specEv.push(ev); if (this.specEv.length > 400) this.specEv.splice(0, 100); }
   }

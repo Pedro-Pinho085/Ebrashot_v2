@@ -5,6 +5,7 @@ import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
 import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, SquadState, SquadTeam, VoteKind } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
+import { authToken } from './account';
 
 export interface Prefs { dmRandom: boolean; skins: Record<string, string> }
 
@@ -21,6 +22,8 @@ export interface Connection {
   map: MapId;
   onSnapshot: (s: Snapshot) => void;
   onClose: (reason: string) => void;
+  /** Só online com conta: resultado da partida (pontos, rating, punição por abandono). */
+  onAccount?: (m: Extract<ServerMsg, { t: 'account' }>) => void;
   /** Só online: avisa quando a conexão cai e quando volta. */
   onStatus?: (s: NetStatus) => void;
   sendCmd(c: Cmd): void;
@@ -140,6 +143,7 @@ function openRejoin(url: string, code: string, token: string, timeoutMs = 6000):
 /** Conexão online: envia comandos em lote, recebe snapshots autoritativos. Reconecta sozinha se a rede cair. */
 export class WsConnection implements Connection {
   offline = false;
+  onAccount?: Connection['onAccount'];
   mode: ModeId = 'competitive';
   map: MapId = 'sahel';
   rtt = 0;
@@ -276,7 +280,7 @@ export class WsConnection implements Connection {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
       const to = setTimeout(() => { ws.close(); reject(new Error('Tempo esgotado ao conectar')); }, 6000);
-      ws.onopen = () => ws.send(JSON.stringify({ t: 'join', room, name, bots, diff, mode, map, rounds } satisfies ClientMsg));
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'join', room, name, bots, diff, mode, map, rounds, auth: authToken() } satisfies ClientMsg));
       ws.onerror = () => { clearTimeout(to); reject(new Error('Não foi possível conectar em ' + url)); };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data) as ServerMsg;
@@ -292,6 +296,8 @@ export class WsConnection implements Connection {
       else this.pendingSnap = m.s;
     } else if (m.t === 'pong') {
       this.rtt = this.rtt ? this.rtt * 0.7 + (performance.now() - m.ts) * 0.3 : performance.now() - m.ts;
+    } else if (m.t === 'account') {
+      this.onAccount?.(m);
     } else if (m.t === 'error' || m.t === 'kicked') {
       this.finish(m.t === 'error' ? m.msg : m.reason);
       try { this.ws.close(); } catch { /* */ }
@@ -362,7 +368,7 @@ export class SquadSession {
       let ws: WebSocket;
       try { ws = new WebSocket(url); } catch { reject(new Error('Endereço do servidor inválido.')); return; }
       const to = setTimeout(() => { ws.close(); reject(new Error('Tempo esgotado ao conectar no servidor.')); }, 6000);
-      ws.onopen = () => ws.send(JSON.stringify({ t: 'create_squad', name, cfg } satisfies ClientMsg));
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'create_squad', name, cfg, auth: authToken() } satisfies ClientMsg));
       ws.onerror = () => { clearTimeout(to); reject(new Error('Não foi possível conectar em ' + url)); };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data) as ServerMsg;
@@ -379,7 +385,7 @@ export class SquadSession {
       let ws: WebSocket;
       try { ws = new WebSocket(url); } catch { reject(new Error('Endereço do servidor inválido.')); return; }
       const to = setTimeout(() => { ws.close(); reject(new Error('Tempo esgotado ao conectar no servidor.')); }, 6000);
-      ws.onopen = () => ws.send(JSON.stringify({ t: 'join_squad', code: clean, name } satisfies ClientMsg));
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'join_squad', code: clean, name, auth: authToken() } satisfies ClientMsg));
       ws.onerror = () => { clearTimeout(to); reject(new Error('Não foi possível conectar em ' + url)); };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data) as ServerMsg;

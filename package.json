@@ -11,17 +11,21 @@
     "start": "tsx server/index.ts",
     "sim": "tsx scripts/simulate.ts",
     "test:mp": "tsx scripts/mp-test.ts",
-    "check:maps": "tsx scripts/check-maps.ts"
+    "check:maps": "tsx scripts/check-maps.ts",
+    "test:accounts": "tsx scripts/test-accounts.ts"
   },
   "dependencies": {
+    "pg": "8.13.1",
     "three": "0.170.0",
     "tsx": "4.19.2",
     "ws": "8.18.0"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
     "@types/three": "0.170.0",
     "@types/ws": "8.5.13",
+    "pg-mem": "3.0.4",
     "typescript": "5.7.2",
     "vite": "6.0.7"
   }
