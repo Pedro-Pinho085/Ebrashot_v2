@@ -303,6 +303,28 @@ class TestClient {
   console.log('14) Token inválido recusado sem criar jogador novo');
   back.close();
 
+  // 7) Preferências pela rede: skin aparece para os outros, skin inválida é recusada, cartas da Retomada
+  const roomName = `retomada-${Date.now()}`;
+  const r1 = await TestClient.connect();
+  const r2 = await TestClient.connect();
+  const pp1 = r1.waitFor('welcome');
+  r1.send({ t: 'join', room: roomName, name: 'Skin1', team: 'T', bots: 0, mode: 'retakes', map: 'vila' });
+  const wl1 = await pp1;
+  const pp2 = r2.waitFor('welcome');
+  r2.send({ t: 'join', room: roomName, name: 'Skin2', team: 'CT', bots: 0, mode: 'retakes', map: 'vila' });
+  const wl2 = await pp2;
+  const all = ['glock', 'usp', 'p250', 'deagle', 'mac10', 'mp9', 'nova', 'galil', 'famas', 'ssg08', 'ak47', 'm4a1', 'm4a1s', 'sg553', 'aug', 'awp'];
+  r1.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, 'ouro'])) });
+  r2.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, '<script>'])) });
+  const seen = await r2.waitFor('snap', (m) => m.s.players.find((p) => p.id === wl1.id)?.sk === 'ouro', 5000);
+  assert.equal(seen.s.players.find((p) => p.id === wl2.id)!.sk, '', 'Skin inválida deveria ser ignorada');
+  const frz = await r1.waitFor('snap', (m) => m.s.round.phase === 'freeze' && (m.s.me?.cards.length ?? 0) > 1, 8000);
+  const want = frz.s.me!.card === 0 ? 1 : 0;
+  r1.send({ t: 'card', i: want });
+  await r1.waitFor('snap', (m) => m.s.me?.card === want, 3000);
+  console.log(`15) Skin visível para o outro jogador, skin inválida recusada, carta ${want + 1} de ${frz.s.me!.cards.length} escolhida na Retomada`);
+  r1.close(); r2.close();
+
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);
 })().catch((e) => { console.error('ERRO:', e); process.exit(1); });
