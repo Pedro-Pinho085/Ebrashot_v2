@@ -4,7 +4,7 @@ import { Match } from '../shared/match';
 import type { MapId } from '../shared/maps';
 import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
-import type { Snapshot } from '../shared/protocol';
+import type { Snapshot, VoteKind } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
 import type { Connection, Prefs } from './net';
 
@@ -35,6 +35,12 @@ export class LocalConnection implements Connection {
   chat(text: string, team: boolean) { this.match.chat(this.meId, text, team); }
   mark(p: V3) { this.match.mark(this.meId, p); }
   radio(i: number) { this.match.radio(this.meId, i); }
+  callVote(kind: VoteKind, target?: number) {
+    const err = this.match.callVote(this.meId, kind, target);
+    const me = this.match.players.get(this.meId);
+    if (err && me) this.match.toPlayer(me, { e: 'msg', text: err });
+  }
+  castVote(yes: boolean) { this.match.castVote(this.meId, yes); }
   tick() {
     this.match.tick();
     this.onSnapshot(this.match.snapshotFor(this.meId));

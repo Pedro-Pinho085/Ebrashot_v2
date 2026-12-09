@@ -7,7 +7,7 @@ export type Action =
   | 'fire' | 'alt' | 'reload' | 'use' | 'drop' | 'inspect' | 'quick'
   | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5'
   | 'buy' | 'autobuy' | 'rebuy' | 'score'
-  | 'chatAll' | 'chatTeam' | 'radio' | 'ping' | 'noclip';
+  | 'chatAll' | 'chatTeam' | 'radio' | 'ping' | 'voteYes' | 'voteNo' | 'noclip';
 
 export type Binds = Record<Action, string[]>;
 
@@ -17,7 +17,7 @@ export const DEFAULT_BINDS: Binds = {
   fire: ['Mouse0'], alt: ['Mouse2'], reload: ['KeyR'], use: ['KeyE'], drop: ['KeyG'], inspect: ['KeyF'], quick: ['KeyQ'],
   slot1: ['Digit1'], slot2: ['Digit2'], slot3: ['Digit3'], slot4: ['Digit4'], slot5: ['Digit5'],
   buy: ['KeyB'], autobuy: ['F3'], rebuy: ['F4'], score: ['Tab'],
-  chatAll: ['KeyY'], chatTeam: ['KeyU'], radio: ['KeyZ'], ping: ['Mouse1'], noclip: ['KeyV'],
+  chatAll: ['KeyY'], chatTeam: ['KeyU'], radio: ['KeyZ'], ping: ['Mouse1'], voteYes: ['F1'], voteNo: ['F2'], noclip: ['KeyV'],
 };
 
 /** Grupos e nomes mostrados na tela de teclas. */
@@ -26,7 +26,7 @@ export const BIND_GROUPS: [string, [Action, string][]][] = [
   ['Armas', [['fire', 'Atirar'], ['alt', 'Botão secundário (luneta, silenciador, rajada)'], ['reload', 'Recarregar'], ['use', 'Usar / plantar / desarmar'], ['drop', 'Largar arma'], ['inspect', 'Inspecionar'], ['quick', 'Última arma']]],
   ['Inventário', [['slot1', 'Primária'], ['slot2', 'Secundária'], ['slot3', 'Faca / Zeus'], ['slot4', 'Granadas'], ['slot5', 'C4']]],
   ['Compra e placar', [['buy', 'Loja'], ['autobuy', 'Compra automática'], ['rebuy', 'Recomprar o último round'], ['score', 'Placar']]],
-  ['Comunicação', [['chatAll', 'Chat (todos)'], ['chatTeam', 'Chat (time)'], ['radio', 'Rádio'], ['ping', 'Marcar no mapa']]],
+  ['Comunicação', [['chatAll', 'Chat (todos)'], ['chatTeam', 'Chat (time)'], ['radio', 'Rádio'], ['ping', 'Marcar no mapa'], ['voteYes', 'Votar SIM'], ['voteNo', 'Votar NÃO']]],
   ['Treino', [['noclip', 'Voar (noclip)']]],
 ];
 

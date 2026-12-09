@@ -501,6 +501,18 @@ export class Hud {
     this.dmgRepTimer = window.setTimeout(() => this.dmgRepEl?.classList.remove('on'), 7000);
   }
 
+  /** Caixa da votação em andamento (null esconde). */
+  private voteEl: HTMLElement | null = null;
+  private voteHide = 0;
+  voteBox(html: string | null, secs = 0) {
+    if (!this.voteEl) { this.voteEl = el('div', 'vote-box'); this.root.appendChild(this.voteEl); }
+    clearTimeout(this.voteHide);
+    if (!html) { this.voteEl.classList.remove('on'); return; }
+    this.voteEl.innerHTML = html;
+    this.voteEl.classList.add('on');
+    this.voteHide = window.setTimeout(() => this.voteEl?.classList.remove('on'), Math.max(1, secs) * 1000 + 500);
+  }
+
   /** Acrescenta uma linha ao banner que está na tela (ex.: MVP no fim do round). */
   bannerAppend(html: string) { if (this.bannerT > 0) this.bannerEl.insertAdjacentHTML('beforeend', html); }
 

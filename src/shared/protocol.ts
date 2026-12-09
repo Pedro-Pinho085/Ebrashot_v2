@@ -32,6 +32,8 @@ export interface MatchStat {
   adr: number; hs: number; mvp: number; ud: number; ef: number; fk: number; pts: number;
 }
 
+export type VoteKind = 'kick' | 'timeout' | 'surrender';
+
 /** Um round já jogado: lado vencedor e motivo. */
 export interface RoundHist { w: Team; r: 'elim' | 'bomb' | 'defuse' | 'time' | 'rescue' | 'surrender' }
 
@@ -100,6 +102,9 @@ export type GameEvent =
   | { e: 'mark'; id: number; p: V3; loc: string }
   /** comando de rádio (índice em RADIO) */
   | { e: 'radio'; id: number; i: number; loc: string }
+  /** votação do time em andamento (vai para o time a cada voto) */
+  | { e: 'vote'; kind: VoteKind; by: number; target: number; yes: number; no: number; need: number; voters: number; left: number }
+  | { e: 'voteEnd'; kind: VoteKind; pass: boolean; target: number }
   | { e: 'leave'; id: number; name: string };
 
 export interface Snapshot {
@@ -186,7 +191,11 @@ export type ClientMsg =
   /** marcação no mapa */
   | { t: 'mark'; x: number; y: number; z: number }
   /** comando de rádio */
-  | { t: 'radio'; i: number };
+  | { t: 'radio'; i: number }
+  /** abre uma votação do time */
+  | { t: 'vote'; kind: VoteKind; target?: number }
+  /** vota sim/não na votação aberta */
+  | { t: 'voteCast'; yes: boolean };
 
 export type ServerMsg =
   | { t: 'rooms'; rooms: PublicRoomInfo[] }

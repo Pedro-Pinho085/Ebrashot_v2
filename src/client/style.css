@@ -698,3 +698,12 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .bind-key { min-width: 92px; padding: 4px 8px; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); color: #fff; font-weight: 600; cursor: pointer; }
 .bind-key.empty { color: var(--muted); }
 .bind-key.wait { border-color: #f0c860; color: #f0c860; }
+.vote-box { position: absolute; left: 12px; top: 30%; background: rgba(8, 10, 14, .88); border: 1px solid #f0c860; padding: 8px 12px; display: none; z-index: 9; font-size: 13px; max-width: 300px; }
+.vote-box.on { display: block; }
+.vote-box .vb-title { font-weight: 700; font-size: 15px; }
+.vote-box small { color: var(--muted); }
+.vote-box .vb-count { margin-top: 4px; }
+.vote-box .vb-keys { margin-top: 6px; color: #f0c860; }
+.vote-box kbd { background: rgba(255, 255, 255, .12); padding: 0 5px; border-radius: 3px; }
+.pp-votes { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-votes .pp-btn { flex: 1 1 45%; font-size: 13px; padding: 8px; }

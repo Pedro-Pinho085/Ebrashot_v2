@@ -3,7 +3,7 @@ import type { V3 } from '../shared/math';
 import type { MapId } from '../shared/maps';
 import type { ModeId } from '../shared/modes';
 import type { Cmd } from '../shared/player';
-import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, SquadState, SquadTeam } from '../shared/protocol';
+import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, SquadState, SquadTeam, VoteKind } from '../shared/protocol';
 import type { BuyItemId } from '../shared/weapons';
 
 export interface Prefs { dmRandom: boolean; skins: Record<string, string> }
@@ -32,6 +32,9 @@ export interface Connection {
   mark(p: V3): void;
   /** Comando de rádio. */
   radio(i: number): void;
+  /** Abre uma votação do time. */
+  callVote(kind: VoteKind, target?: number): void;
+  castVote(yes: boolean): void;
   /** Chamado a cada tick de simulação do cliente (64 Hz). */
   tick(): void;
   close(): void;
@@ -267,6 +270,8 @@ export class WsConnection implements Connection {
   chat(text: string, team: boolean) { this.send({ t: 'chat', text, team }); }
   mark(p: V3) { this.send({ t: 'mark', x: p.x, y: p.y, z: p.z }); }
   radio(i: number) { this.send({ t: 'radio', i }); }
+  callVote(kind: VoteKind, target?: number) { this.send({ t: 'vote', kind, target }); }
+  castVote(yes: boolean) { this.send({ t: 'voteCast', yes }); }
   tick() {
     this.tickN++;
     if (this.out.length && (this.tickN % 2 === 0 || this.out.length > 3)) {

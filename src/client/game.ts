@@ -230,6 +230,7 @@ export class Game {
       onRadio: () => { if (this.predicted?.alive && !this.mode.ffa) this.comms.toggleRadio(); },
       onPing: () => this.sendMark(),
       onAutobuy: () => this.autoBuy(),
+      onVote: (yes) => { if (this.voteOpen) { this.conn.castVote(yes); this.voteOpen = false; this.hud.toast(yes ? 'Você votou SIM' : 'Você votou NÃO'); } },
       onRebuy: () => this.reBuy(),
       captureKey: (c) => this.comms.captureKey(c),
     }, () => this.predicted);
@@ -840,9 +841,28 @@ export class Game {
         break;
       }
       case 'mark': this.addMark(e.id, e.p, e.loc); break;
+      case 'vote': {
+        const by = this.playerName(e.by)?.n ?? '?', tgt = this.playerName(e.target)?.n ?? '';
+        const what = e.kind === 'kick' ? `Expulsar <b>${tgt.replace(/[<>&]/g, '')}</b>` : e.kind === 'timeout' ? 'Pausa tática (30 s)' : 'Render-se';
+        const mine = e.by === you || e.target === you;
+        if (!mine && this.voteSeen !== `${e.kind}:${e.by}:${e.target}`) { this.voteSeen = `${e.kind}:${e.by}:${e.target}`; this.voteOpen = true; this.audio.ui('radio'); }
+        const keys = this.voteOpen ? `<div class="vb-keys"><kbd>F1</kbd> Sim · <kbd>F2</kbd> Não</div>` : '';
+        this.hud.voteBox(`<div class="vb-title">Votação: ${what}</div><small>aberta por ${by.replace(/[<>&]/g, '')}</small><div class="vb-count">Sim ${e.yes} · Não ${e.no} · precisa de ${e.need} de ${e.voters} · ${Math.ceil(e.left)} s</div>${keys}`, e.left);
+        break;
+      }
+      case 'voteEnd': {
+        this.voteOpen = false; this.voteSeen = '';
+        this.hud.voteBox(null);
+        this.hud.toast(e.pass ? 'Votação aprovada' : 'Votação recusada');
+        break;
+      }
       default: break;
     }
   }
+
+  /** votação aberta que ainda espera o seu voto */
+  private voteOpen = false;
+  private voteSeen = '';
 
   // ---------------------------------------------------------------- compra rápida
   /** compras deste round e do round anterior (recompra) */
@@ -1144,6 +1164,11 @@ export class Game {
           <button class="pp-team T ${this.team === 'T' ? 'cur' : ''}" data-a="T"><b>Terroristas</b><small>${this.team === 'T' ? 'Seu time' : 'Entrar'}</small></button>
           <button class="pp-team CT ${this.team === 'CT' ? 'cur' : ''}" data-a="CT"><b>Contra-Terroristas</b><small>${this.team === 'CT' ? 'Seu time' : 'Entrar'}</small></button>
         </div>
+        ${this.mode.ffa ? '' : `<div class="pp-sep">Votações do time</div>
+        <div class="pp-votes">
+          ${this.mode.respawn ? '' : '<button class="pp-btn ghost" data-a="v-timeout">Pausa tática (30 s)</button><button class="pp-btn ghost" data-a="v-surrender">Render-se</button>'}
+          ${(this.snap?.players ?? []).filter((p) => !p.bot && p.id !== this.snap?.you && p.tm === this.team).map((p) => `<button class="pp-btn ghost" data-a="v-kick" data-id="${p.id}">Expulsar ${p.n.replace(/[<>&"]/g, '')}</button>`).join('')}
+        </div>`}
         <button class="pp-btn" data-a="settings">Configurações</button>
         <button class="pp-btn danger" data-a="exit">Desconectar</button>
       </div>`;
@@ -1153,6 +1178,9 @@ export class Game {
       b.onclick = () => {
         const a = b.dataset.a;
         if (a === 'resume') this.closePause();
+        if (a === 'v-timeout') { this.conn.callVote('timeout'); this.closePause(); }
+        if (a === 'v-surrender') { this.conn.callVote('surrender'); this.closePause(); }
+        if (a === 'v-kick') { this.conn.callVote('kick', Number(b.dataset.id)); this.closePause(); }
         if ((a === 'T' || a === 'CT') && a !== this.team) { this.conn.setTeam(a); this.closePause(); }
         if (a === 'copy-code' && this.conn.roomCode) {
           void navigator.clipboard?.writeText(this.conn.roomCode).then(() => { const prev = b.textContent; b.textContent = 'Copiado!'; setTimeout(() => { b.textContent = prev; }, 1400); });

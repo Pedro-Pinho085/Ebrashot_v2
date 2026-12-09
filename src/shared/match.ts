@@ -1,6 +1,6 @@
 import { BotBrain, botBuy } from './bot';
 import {
-  BOMB_TIMER, BTN_DROP, BTN_FIRE, BTN_USE, BUY_TIME, DEFUSE_REWARD, DEFUSE_TIME, DEFUSE_TIME_KIT, DT, FREEZE_TIME,
+  BOMB_TIMER, BTN_DROP, BTN_FIRE, BTN_USE, BTN_WALK, BUY_TIME, DEFUSE_REWARD, DEFUSE_TIME, DEFUSE_TIME_KIT, DT, FREEZE_TIME,
   LOSS_BONUS, MAX_MONEY, MAX_ROUNDS, PLANT_BONUS_TEAM, PLANT_REWARD, PLANT_TIME, POST_ROUND_TIME, REWARD_WIN_BOMB,
   REWARD_WIN_DEFUSE, REWARD_WIN_ELIM, REWARD_WIN_TIME, ROUND_TIME, START_MONEY, TICK_RATE, type Team, otherTeam,
 } from './constants';
@@ -16,7 +16,7 @@ import {
   type Cmd, type HitboxPose, type Intent, type PlayerState, HG_CHEST, HG_HEAD, HG_LEGS, HG_MULT, bestWeapon,
   TAG_TIME, createPlayerState, emptyCmd, extractPlayerState, eyeHeight, eyePos, hitTestPlayer, slotState, stepPlayer, switchWeapon,
 } from './player';
-import type { DmgRow, GameEvent, MatchStat, Phase, PlayerNet, RoundHist, Snapshot } from './protocol';
+import type { DmgRow, GameEvent, MatchStat, Phase, PlayerNet, RoundHist, Snapshot, VoteKind } from './protocol';
 import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, emptyNades, priceFor, shotSound } from './weapons';
 import { World, resistOf } from './world';
 
@@ -80,6 +80,9 @@ export interface ServerPlayer extends PlayerState {
   flashedBy: number; flashedUntil: number;
   /** quando falou por último (chat/rádio/marcação), para limitar spam */
   commAt: number;
+  /** segundos vivo, no round valendo, sem mexer em nada (AFK) */
+  idleT: number;
+  afkWarned: boolean;
 }
 
 /** Segundos após nascer em que a loja do Mata-mata ainda troca a arma na hora. */
@@ -87,6 +90,15 @@ const DM_BUY_WINDOW = 10;
 /** Intervalo e duração da arma bônus do Mata-mata. */
 const DM_BONUS_EVERY = 90;
 const DM_BONUS_LEN = 30;
+/** AFK: aviso e remoção (segundos parado, vivo, com o round valendo). */
+const AFK_WARN = 70;
+const AFK_KICK = 100;
+/** Duração da pausa tática. */
+const TIMEOUT_LEN = 30;
+
+interface Vote { kind: VoteKind; by: number; team: Team; target: number; yes: Set<number>; no: Set<number>; need: number; until: number }
+const voteLabel = (k: VoteKind, name = '') => (k === 'kick' ? `expulsar ${name}` : k === 'timeout' ? 'pausa tática de 30 s' : 'render-se');
+
 /** Segundos para a fumaça fechar de novo depois de uma HE abrir um buraco. */
 const SMOKE_REFILL = 3;
 /** Queda: acima de 580 u/s (~14,7 m/s) machuca; 1024 u/s (~26 m/s) mata, como no Source. */
@@ -169,6 +181,13 @@ export class Match {
   private objectiveBy = 0;
   /** o tiro sendo processado atravessou fumaça (marca o abate no killfeed) */
   private shotSmoke = false;
+  /** votação aberta (uma por vez, por time) */
+  vote: Vote | null = null;
+  /** pausas táticas restantes e pedidas para o próximo congelamento */
+  timeouts: Record<Team, number> = { T: 3, CT: 3 };
+  private timeoutNext: Team | null = null;
+  /** quem perdeu a vaga (servidor fecha a conexão). Sem isto (offline), ninguém é expulso. */
+  onKick: ((id: number, reason: string) => void) | null = null;
 
   constructor(public opts: MatchOptions) {
     this.mode = MODES[opts.mode ?? 'competitive'] ?? MODES.competitive;
@@ -192,7 +211,7 @@ export class Match {
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
       spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
       dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {},
-      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9,
+      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
@@ -448,6 +467,100 @@ export class Match {
     this.toTeam(p, { e: 'radio', id, i, loc: calloutAt(this.map, p.pos) });
   }
 
+  // ------------------------------------------------------------ votações
+  /** Humanos conectados do time que podem votar (bots não votam). */
+  private voters(team: Team, except = 0) {
+    return [...this.players.values()].filter((p) => p.team === team && !p.isBot && !p.away && p.id !== except);
+  }
+
+  callVote(id: number, kind: unknown, target?: unknown): string | null {
+    const p = this.players.get(id);
+    if (!p || p.isBot) return 'Jogador inválido';
+    if (kind !== 'kick' && kind !== 'timeout' && kind !== 'surrender') return 'Votação inválida';
+    if (this.vote) return 'Já existe uma votação em andamento';
+    if (this.phase === 'over') return 'A partida já acabou';
+    let tgt = 0;
+    if (kind === 'kick') {
+      const t = this.players.get(Number(target));
+      if (!t || t.isBot || t === p || t.team !== p.team) return 'Só dá para expulsar um humano do seu time';
+      tgt = t.id;
+    } else if (this.mode.respawn) return 'Indisponível neste modo';
+    if (kind === 'timeout' && this.timeouts[p.team] <= 0) return 'Seu time não tem mais pausas táticas';
+    if (kind === 'surrender') {
+      const behind = this.score[otherTeam(p.team)] - this.score[p.team];
+      if (this.roundLog.length < 4 || behind < 3) return 'Render-se só a partir do 5º round e perdendo por 3 ou mais';
+    }
+    const elig = this.voters(p.team, tgt);
+    if (kind === 'kick' && elig.length < 2) return 'Expulsar exige pelo menos 3 humanos no time (inativos saem sozinhos)';
+    const need = kind === 'surrender' ? elig.length : Math.floor(elig.length / 2) + 1;
+    this.vote = { kind, by: id, team: p.team, target: tgt, yes: new Set([id]), no: new Set(), need, until: this.time + 20 };
+    this.broadcastToTeam(p.team, { e: 'msg', text: `${p.name} abriu uma votação: ${voteLabel(kind, this.players.get(tgt)?.name)}` });
+    this.updateVote();
+    return null;
+  }
+
+  castVote(id: number, yes: unknown) {
+    const v = this.vote, p = this.players.get(id);
+    if (!v || !p || p.team !== v.team || p.isBot || p.id === v.target || typeof yes !== 'boolean') return;
+    if (v.yes.has(id) || v.no.has(id)) return;
+    (yes ? v.yes : v.no).add(id);
+    this.updateVote();
+  }
+
+  private broadcastToTeam(team: Team, ev: GameEvent) { for (const p of this.players.values()) if (p.team === team) this.toPlayer(p, ev); }
+
+  /** Recalcula a votação: passa, cai ou segue mostrando o placar. */
+  private updateVote() {
+    const v = this.vote;
+    if (!v) return;
+    const elig = this.voters(v.team, v.target);
+    v.need = Math.min(v.need, Math.max(v.kind === 'kick' ? 2 : 1, v.kind === 'surrender' ? elig.length : Math.floor(elig.length / 2) + 1));
+    const yes = elig.filter((p) => v.yes.has(p.id)).length;
+    const no = elig.filter((p) => v.no.has(p.id)).length;
+    const pass = yes >= v.need;
+    const fail = !pass && (this.time >= v.until || elig.length - no < v.need);
+    if (!pass && !fail) {
+      this.broadcastToTeam(v.team, { e: 'vote', kind: v.kind, by: v.by, target: v.target, yes, no, need: v.need, voters: elig.length, left: r2(v.until - this.time) });
+      return;
+    }
+    this.vote = null;
+    this.broadcastToTeam(v.team, { e: 'voteEnd', kind: v.kind, pass, target: v.target });
+    if (!pass) return;
+    if (v.kind === 'kick') {
+      const t = this.players.get(v.target);
+      if (t) {
+        this.broadcast({ e: 'msg', text: `${t.name} foi expulso pelo time` });
+        this.onKick?.(t.id, 'Você foi expulso por votação do time.');
+      }
+    } else if (v.kind === 'timeout') {
+      this.timeouts[v.team]--;
+      this.timeoutNext = v.team;
+      this.broadcast({ e: 'msg', text: `Pausa tática do ${v.team === 'T' ? 'TR' : 'CT'} no próximo congelamento (restam ${this.timeouts[v.team]})` });
+    } else if (v.kind === 'surrender') {
+      const win = otherTeam(v.team);
+      this.broadcast({ e: 'msg', text: `${v.team === 'T' ? 'Terroristas' : 'Contra-Terroristas'} se renderam` });
+      this.roundLog.push({ w: win, r: 'surrender' });
+      this.phase = 'over'; this.overT = 10;
+      for (const p of this.players.values()) { p.busy = false; p.frozen = true; }
+      this.broadcast({ e: 'matchEnd', win, stats: this.matchStats(), hist: this.roundLog.slice() });
+    }
+  }
+
+  /** AFK: avisa com 70 s parado e tira da partida com 100 s (só quando há quem expulse: online). */
+  private checkIdle(p: ServerPlayer, cmd: Cmd) {
+    if (p.isBot || p.away) return;
+    const moved = cmd.mx !== 0 || cmd.mz !== 0 || (cmd.btn & ~BTN_WALK) !== 0 || Math.abs(cmd.yaw - p.lastCmd.yaw) > 1e-3 || Math.abs(cmd.pitch - p.lastCmd.pitch) > 1e-3;
+    if (moved) { p.idleT = 0; p.afkWarned = false; return; }
+    if (this.phase !== 'live' || !p.alive) return;
+    p.idleT += DT;
+    if (p.idleT > AFK_WARN && !p.afkWarned) { p.afkWarned = true; this.toPlayer(p, { e: 'msg', text: 'Você está parado há muito tempo. Mexa-se ou será removido da partida.' }); }
+    if (p.idleT > AFK_KICK && this.onKick) {
+      p.idleT = 0;
+      this.broadcast({ e: 'msg', text: `${p.name} foi removido por inatividade` });
+      this.onKick(p.id, 'Removido da partida por inatividade.');
+    }
+  }
+
   // ------------------------------------------------------------ rounds
   start() { this.balanceBots(); this.startRound(); }
 
@@ -455,6 +568,11 @@ export class Match {
     this.round++;
     this.phase = 'freeze';
     this.phaseLeft = this.freezeTime;
+    if (this.timeoutNext) {
+      this.phaseLeft += TIMEOUT_LEN;
+      this.broadcast({ e: 'msg', text: `PAUSA TÁTICA (${this.timeoutNext === 'T' ? 'TR' : 'CT'}): ${TIMEOUT_LEN} s` });
+      this.timeoutNext = null;
+    }
     this.roundElapsed = 0;
     this.grenades = []; this.decoys = []; this.smokes = []; this.fires = []; this.items = []; this.noises = [];
     this.bomb = { st: 'none', pos: { x: 0, y: 0, z: 0 }, site: '', left: 0, carrier: 0, defuser: 0, itemId: 0 };
@@ -624,6 +742,7 @@ export class Match {
   private resetMatch() {
     this.score = { T: 0, CT: 0 }; this.lossStreak = { T: 0, CT: 0 }; this.round = 0; this.otBase = 0;
     this.dmBonus = null; this.dmBonusUntil = 0; this.dmBonusNext = DM_BONUS_EVERY; this.roundLog = [];
+    this.timeouts = { T: 3, CT: 3 }; this.timeoutNext = null; this.vote = null;
     for (const p of this.players.values()) {
       p.money = this.mode.startMoney; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; p.level = 0; p.lvlKills = 0; p.pts = 0; p.respawnAt = 0;
       p.dmgTotal = 0; p.hsKills = 0; p.utilDmg = 0; p.flashedEnemies = 0; p.mvps = 0; p.firstKills = 0;
@@ -747,6 +866,7 @@ export class Match {
     this.smokes = this.smokes.filter((s) => s.age < s.life);
     this.noises = this.noises.filter((n) => this.time - n.time < 3);
     if (this.tickN % 8 === 0) this.updateSpotted();
+    if (this.vote && this.tickN % 32 === 0) this.updateVote();
 
     if (this.phase === 'live') this.checkRound();
     else if (this.phase === 'post') { this.phaseLeft -= DT; if (this.phaseLeft <= 0) this.afterPost(); }
@@ -789,6 +909,7 @@ export class Match {
   }
 
   private processCmd(p: ServerPlayer, cmd: Cmd) {
+    if (!p.brain) this.checkIdle(p, cmd);
     p.lastSeq = cmd.seq;
     p.lastCmd = cmd;
     const pressed = cmd.btn & ~p.prevBtn;

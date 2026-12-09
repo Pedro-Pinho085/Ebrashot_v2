@@ -85,7 +85,18 @@ class Room {
   private newMatch() {
     const { botsPerTeam, difficulty, maxRounds, mode, map } = this.cfg;
     // o número de rounds só é configurável no Competitivo; os outros modos usam o próprio limite
-    return new Match({ botsPerTeam, difficulty, mode, map, maxRounds: mode === 'competitive' ? maxRounds : undefined });
+    const m = new Match({ botsPerTeam, difficulty, mode, map, maxRounds: mode === 'competitive' ? maxRounds : undefined });
+    // expulsão por votação ou inatividade: fecha a conexão e libera a vaga (sem volta pelo token)
+    m.onKick = (playerId, reason) => {
+      setImmediate(() => {
+        const c = this.clients.find((x) => x.playerId === playerId);
+        if (!c) return;
+        send(c.ws, { t: 'kicked', reason });
+        this.removeClient(c);
+        try { c.ws.close(); } catch { /* */ }
+      });
+    };
+    return m;
   }
 
   /** Limite de humanos por time: Wingman/Retomada têm times fixos, os outros até 5. */
@@ -310,7 +321,7 @@ class Room {
     }
   }
 
-  private removeClient(c: Client) {
+  removeClient(c: Client) {
     const idx = this.clients.indexOf(c);
     if (idx === -1) return;
     this.clients.splice(idx, 1);
@@ -582,6 +593,17 @@ export function attachGameServer(http: Server) {
 
         case 'radio':
           if (client && client.room.match && client.playerId) client.room.match.radio(client.playerId, msg.i);
+          break;
+
+        case 'vote': {
+          if (!client || !client.room.match || !client.playerId) return;
+          const err = client.room.match.callVote(client.playerId, msg.kind, msg.target);
+          if (err) client.room.match.toPlayer(client.room.match.players.get(client.playerId)!, { e: 'msg', text: err });
+          break;
+        }
+
+        case 'voteCast':
+          if (client && client.room.match && client.playerId) client.room.match.castVote(client.playerId, msg.yes);
           break;
 
         case 'ping': {
