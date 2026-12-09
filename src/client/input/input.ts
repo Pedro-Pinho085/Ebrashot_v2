@@ -61,7 +61,7 @@ export class Input {
   // ---------------------------------------------------------------- PC
   private bindKeyboard() {
     const c = this.canvas;
-    const lockClick = () => { if (!this.mobile && !this.hooks.isUiOpen() && !document.pointerLockElement) c.requestPointerLock?.(); };
+    const lockClick = () => { if (!this.mobile && !this.hooks.isUiOpen() && !document.pointerLockElement) lockPointer(c); };
     c.addEventListener('click', lockClick);
     this.disposers.push(() => c.removeEventListener('click', lockClick));
     const plc = () => { this.locked = document.pointerLockElement === c; if (!this.locked) { this.keys.clear(); this.mouseBtn = 0; } };
@@ -392,6 +392,24 @@ export class Input {
       this.pitch = clamp(this.pitch + pitchRate * s, -89 * DEG, 89 * DEG);
     });
   }
+}
+
+/**
+ * Trava o mouse pedindo entrada "crua" (sem a aceleração do sistema operacional), como o raw input do CS.
+ * Com aceleração, o mesmo gesto gira a câmera diferente conforme a velocidade da mão: a mira parece
+ * pesada e inconsistente. Navegadores sem suporte caem no modo normal.
+ */
+export function lockPointer(el: HTMLElement) {
+  if (document.pointerLockElement === el) return;
+  try {
+    const r = (el.requestPointerLock as (o?: { unadjustedMovement?: boolean }) => Promise<void> | void)?.call(el, { unadjustedMovement: true });
+    if (r && typeof (r as Promise<void>).catch === 'function') {
+      (r as Promise<void>).catch((err: DOMException) => {
+        // NotSupportedError: sistema sem entrada crua; tenta de novo do jeito normal
+        if (err?.name === 'NotSupportedError') { try { void el.requestPointerLock?.(); } catch { /* */ } }
+      });
+    }
+  } catch { try { void el.requestPointerLock?.(); } catch { /* */ } }
 }
 
 export function isTouch() {

@@ -82,7 +82,10 @@ function genPattern(n: number, climb: number, sway: number, seed: number): [numb
     const rise = i < 9 ? climb * (0.55 + 0.1 * i) : climb * 0.12;
     p += rise;
     const ph = i * 0.42 + seed;
-    y = i < 6 ? y + Math.sin(seed + i) * sway * 0.08 : Math.sin(ph) * sway + Math.sin(ph * 2.3) * sway * 0.25;
+    // a oscilação lateral entra aos poucos e cada tiro anda no máximo 0.3·sway para o lado:
+    // antes ela entrava de uma vez no 6º tiro e a bala pulava até 1.6° (parecia dispersão aleatória)
+    const target = (Math.sin(ph) * sway + Math.sin(ph * 2.3) * sway * 0.25) * Math.min(1, i / 10);
+    y += Math.max(-sway * 0.3, Math.min(sway * 0.3, target - y));
     out.push([+p.toFixed(2), +y.toFixed(2)]);
   }
   return out;

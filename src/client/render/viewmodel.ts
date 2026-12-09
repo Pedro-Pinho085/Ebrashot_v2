@@ -212,8 +212,9 @@ export class ViewModel {
   private flashT = 0;
   private kickZ = new Spring(220, 22);
   private kickR = new Spring(200, 20);
-  private swayX = new Spring(90, 14);
-  private swayY = new Spring(90, 14);
+  // balanço da arma ao girar: curto e firme (antes arrastava e deixava a mira com cara de pesada)
+  private swayX = new Spring(170, 24);
+  private swayY = new Spring(170, 24);
   private kickImpulse = 0;
   private bobT = 0;
   private inspectT = -1;
@@ -394,8 +395,10 @@ export class ViewModel {
     const bobX = Math.sin(this.bobT) * 0.008 * sp;
     const bobY = -Math.abs(Math.cos(this.bobT)) * 0.01 * sp;
     const idle = Math.sin(this.time * 1.6) * 0.0025;
-    const sx = this.swayX.step(Math.max(-0.05, Math.min(0.05, -look.dx * 0.0009)), dt);
-    const sy = this.swayY.step(Math.max(-0.05, Math.min(0.05, look.dy * 0.0009)), dt);
+    // normaliza pelo tempo do quadro: o balanço não muda com o FPS
+    const fpsK = 1 / Math.min(4, Math.max(0.25, dt * 60));
+    const sx = this.swayX.step(Math.max(-0.02, Math.min(0.02, -look.dx * 0.00035 * fpsK)), dt);
+    const sy = this.swayY.step(Math.max(-0.02, Math.min(0.02, look.dy * 0.00035 * fpsK)), dt);
     let kz = this.kickZ.step(0, dt);
     let kr = this.kickR.step(0, dt);
     const klz = this.kickLZ.step(0, dt), klr = this.kickLR.step(0, dt);
