@@ -1,3 +1,4 @@
+import type { MapLook } from '../../shared/map';
 import * as THREE from 'three';
 import type { Team } from '../../shared/constants';
 import type { PlayerState } from '../../shared/player';
@@ -239,19 +240,41 @@ export class ViewModel {
   /** cl_bob: escala do balanço ao andar (0 desliga) */
   bob = 1;
 
+  private hemi = new THREE.HemisphereLight(0xfff2dd, 0x6b5a45, 1.6);
+  private key = new THREE.DirectionalLight(0xffffff, 1.6);
+  private rim = new THREE.DirectionalLight(0xc8dcff, 0.9);
+
   constructor() {
-    this.scene.add(new THREE.HemisphereLight(0xfff2dd, 0x6b5a45, 1.6));
-    const d = new THREE.DirectionalLight(0xffffff, 1.6);
-    d.position.set(0.5, 1, 0.6);
-    this.scene.add(d);
+    this.scene.add(this.hemi);
+    this.key.position.set(0.5, 1, 0.6);
+    this.scene.add(this.key);
     // luz de recorte vinda de trás/esquerda: destaca as bordas chanfradas das armas e das luvas
-    const rim = new THREE.DirectionalLight(0xc8dcff, 0.9);
-    rim.position.set(-0.7, 0.5, -1);
-    this.scene.add(rim);
+    this.rim.position.set(-0.7, 0.5, -1);
+    this.scene.add(this.rim);
     this.scene.add(this.camera);
     this.camera.add(this.holder);
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures().flash, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     this.flash.visible = false;
+  }
+
+  /**
+   * Casa a luz da arma com a do mapa: sol quente como luz principal, céu frio no preenchimento
+   * e o mesmo mapa de ambiente para o metal refletir o céu. Sem look volta à luz neutra.
+   */
+  setLook(look: MapLook | undefined, env: THREE.Texture | null) {
+    if (!look) {
+      this.hemi.color.setHex(0xfff2dd); this.hemi.groundColor.setHex(0x6b5a45); this.hemi.intensity = 1.6;
+      this.key.color.setHex(0xffffff); this.key.intensity = 1.6;
+      this.rim.color.setHex(0xc8dcff); this.rim.intensity = 0.9;
+      this.scene.environment = null;
+      return;
+    }
+    this.hemi.color.setHex(look.fillSky); this.hemi.groundColor.setHex(look.fillGround);
+    this.hemi.intensity = look.fillIntensity * (env ? 0.9 : 1.7);
+    this.key.color.setHex(look.sun); this.key.intensity = look.sunIntensity * 0.62;
+    this.rim.color.setHex(look.fillSky); this.rim.intensity = 1.1;
+    this.scene.environment = env;
+    this.scene.environmentIntensity = look.envIntensity * 0.9;
   }
 
   /** Pré-cria modelos para evitar travadas na troca. */

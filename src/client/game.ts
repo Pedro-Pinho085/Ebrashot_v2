@@ -264,9 +264,12 @@ export class Game {
     const lite = g.gEffects === 'low';
     let sun: THREE.DirectionalLight;
     if (th.look) {
-      sun = applyLook(this.renderer, this.scene, th, lite).sun;
+      const rig = applyLook(this.renderer, this.scene, th, lite);
+      sun = rig.sun;
       aimSun(sun, th.look, new THREE.Vector3(0, 0, 0));
+      this.vm.setLook(th.look, rig.env);
     } else {
+      this.vm.setLook(undefined, null);
       this.scene.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
       sun = new THREE.DirectionalLight(th.sun, th.sunIntensity);
       sun.position.set(60, 120, 37.5);
@@ -282,7 +285,7 @@ export class Game {
     const mapMesh = buildMapMesh(this.map, { lite });
     mapMesh.traverse((o) => {
       const m = (o as THREE.Mesh).material;
-      if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial)) { o.castShadow = true; o.receiveShadow = true; }
+      if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial)) { o.castShadow = !o.userData.noCast; o.receiveShadow = true; }
     });
     this.scene.add(mapMesh);
     this.dyn = buildDynamicMeshes(this.map);

@@ -206,7 +206,7 @@ function horizon(dc: Decor, kind: string, base: number) {
 }
 
 // ------------------------------------------------------------------ acabamento das paredes
-function wallTrim(m: MapData, dc: Decor) {
+function wallTrim(m: MapData, dc: Decor, rich: boolean) {
   const id = m.id;
   for (const b of m.boxes) {
     if (!b.vis) continue;
@@ -230,6 +230,7 @@ function wallTrim(m: MapData, dc: Decor) {
       const px = alongX ? cx : side > 0 ? b.max.x : b.min.x;
       const pz = alongX ? (side > 0 ? b.max.z : b.min.z) : cz;
       const ry = alongX ? 0 : Math.PI / 2;
+      if (rich && id !== 'sahel') continue; // o visual estilizado tem acabamento próprio (mapThemes)
       if (id === 'usina') {
         // faixa zebrada no rodapé e tubulação no alto
         const n = Math.floor(L / 0.8);
@@ -267,7 +268,7 @@ function wallTrim(m: MapData, dc: Decor) {
 }
 
 /** Adiciona a decoração temática do mapa às partes da malha estática. */
-export function addMapDecor(m: MapData, parts: Parts) {
+export function addMapDecor(m: MapData, parts: Parts, rich = false) {
   const dc = new Decor(parts, 7 + m.id.length * 131);
   const th = m.theme;
   switch (m.id) {
@@ -356,5 +357,5 @@ export function addMapDecor(m: MapData, parts: Parts) {
     default:
       horizon(dc, 'hills', th.hills);
   }
-  wallTrim(m, dc);
+  wallTrim(m, dc, rich);
 }

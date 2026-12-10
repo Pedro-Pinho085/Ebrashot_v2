@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { buildCatalogWeapon, setNoSuppressor, side } from './weaponCatalog';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { chamferBox } from './mapRich';
 import type { Team } from '../../shared/constants';
 import { type WeaponId, WEAPONS } from '../../shared/weapons';
 import { type SkinDef, skinById, skinColor } from '../../shared/skins';
 
-/** Material único com cores por vértice: um draw call por peça mesclada. */
-export const VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+/** Material único com cores por vértice: um draw call por peça mesclada. PBR fosco para casar com a luz estilizada. */
+export const VC_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, flatShading: true });
+/** Materiais do visual antigo (só para a comparação antes/depois do lookdev). */
+export const CLASSIC_VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
 export const GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
 
 // ---------------------------------------------------------------- superfícies das armas
@@ -37,8 +40,17 @@ function surfOf(color: number): Surf {
  * (veio de madeira, metal escovado, polímero pontilhado, luva de couro) e brilho por superfície.
  * Nenhuma textura externa: tudo sai de ruído no shader.
  */
-export const WEAPON_MAT = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 48, specular: 0x3a3a3a });
-WEAPON_MAT.onBeforeCompile = (sh) => {
+export const CLASSIC_WEAPON_MAT = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 48, specular: 0x3a3a3a });
+/**
+ * Versão PBR: o mesmo padrão procedural, mas a superfície também decide rugosidade e metalicidade,
+ * então o metal reflete o céu do mapa (scene.environment) e o polímero fica fosco.
+ */
+export const WEAPON_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 });
+CLASSIC_WEAPON_MAT.onBeforeCompile = (sh) => weaponShader(sh, false);
+WEAPON_MAT.onBeforeCompile = (sh) => weaponShader(sh, true);
+WEAPON_MAT.customProgramCacheKey = () => 'weapon-pbr';
+CLASSIC_WEAPON_MAT.customProgramCacheKey = () => 'weapon-classic';
+function weaponShader(sh: THREE.WebGLProgramParametersWithUniforms, pbr: boolean) {
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nattribute float surf;\nvarying float vSurf;\nvarying vec3 vObj;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;\nvObj = position;');
@@ -53,6 +65,8 @@ float n3(vec3 x) {
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 float surfK = 1.0;
+float surfRough = 0.6;
+float surfMetal = 0.0;
 float surfSpec = 0.6;
 float surfEnv = 0.0;
 float surfRim = 0.1;`)
@@ -64,40 +78,42 @@ float surfRim = 0.1;`)
     float w = n3(p * vec3(18.0, 60.0, 4.0)) * 5.0;
     float ring = sin(p.y * 190.0 + p.x * 70.0 + w);
     surfK = 0.7 + 0.3 * smoothstep(-0.2, 1.0, ring) + 0.1 * n3(p * vec3(300.0, 300.0, 25.0));
-    surfSpec = 0.35;
+    surfSpec = 0.35; surfRough = 0.62;
   } else if (s == 2) { // metal: escovado no sentido do cano + manchas de desgaste
     surfK = 0.84 + 0.2 * n3(p * vec3(500.0, 500.0, 10.0)) + 0.08 * n3(p * 40.0);
-    surfSpec = 1.7;
+    surfSpec = 1.7; surfRough = 0.36 + 0.14 * n3(p * 40.0); surfMetal = 0.5;
     surfEnv = 0.45; surfRim = 0.22;
   } else if (s == 3) { // polímero: pontilhado fino
     surfK = 0.84 + 0.22 * n3(p * 480.0);
-    surfSpec = 0.45;
+    surfSpec = 0.45; surfRough = 0.7;
     surfEnv = 0.08;
   } else if (s == 4) { // vidro / plástico translúcido / lente
     surfK = 1.05;
-    surfSpec = 2.4;
+    surfSpec = 2.4; surfRough = 0.1; surfMetal = 0.2;
     surfEnv = 0.35; surfRim = 0.3;
   } else if (s == 5) { // pintura: grão fino + leve variação de tom
     surfK = 0.86 + 0.12 * n3(p * 380.0) + 0.1 * n3(p * 22.0);
-    surfSpec = 0.7;
+    surfSpec = 0.7; surfRough = 0.5; surfMetal = 0.05;
     surfEnv = 0.1;
   } else if (s == 6) { // couro / luva: poros e dobras
     surfK = 0.8 + 0.22 * n3(p * 420.0) + 0.08 * n3(p * 60.0);
-    surfSpec = 0.3;
+    surfSpec = 0.3; surfRough = 0.82;
     surfRim = 0.05;
   }
   diffuseColor.rgb *= surfK;
 }`)
-    .replace('#include <specularmap_fragment>', '#include <specularmap_fragment>\nspecularStrength *= surfSpec;')
+    .replace('#include <specularmap_fragment>', pbr ? '#include <specularmap_fragment>' : '#include <specularmap_fragment>\nspecularStrength *= surfSpec;')
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = surfRough;')
+    .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = surfMetal;')
     // reflexo de um "céu" falso (metal/vidro) + fresnel nas bordas: dá volume sem texturas nem envMap
     .replace('#include <opaque_fragment>', `{
   vec3 vd = normalize(vViewPosition);
   float fr = pow(1.0 - clamp(abs(dot(normal, vd)), 0.0, 1.0), 3.0);
   vec3 sky = mix(vec3(0.3, 0.26, 0.2), vec3(0.95, 0.97, 1.0), clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
-  outgoingLight += sky * diffuseColor.rgb * surfEnv + sky * fr * surfRim;
+  outgoingLight += (sky * diffuseColor.rgb * surfEnv + sky * fr * surfRim) * ${pbr ? '0.7' : '1.0'};
 }
 #include <opaque_fragment>`);
-};
+}
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -139,6 +155,11 @@ export class GeoBuilder {
 
   box(w: number, h: number, d: number, color: number, pos: [number, number, number], rot?: [number, number, number]) {
     return this.add(new THREE.BoxGeometry(w, h, d), color, pos, rot);
+  }
+
+  /** Caixa chanfrada (arestas e cantos facetados que pegam luz). */
+  cbox(w: number, h: number, d: number, color: number, pos: [number, number, number], c = 0.02, rot?: [number, number, number]) {
+    return this.add(chamferBox(w, h, d, Math.min(c, w * 0.3, h * 0.3, d * 0.3), true, 99), color, pos, rot);
   }
 
   /** Cilindro ao longo do eixo Z. */
@@ -342,8 +363,11 @@ const SEG_DIR = new THREE.Vector3(0, 0, -1);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 
 /** Segmento de braço: caixa de comprimento 1 ao longo de -Z (escalada no comprimento real). */
-function armSegment(w: number, color: number) {
-  const g = new GeoBuilder().box(w, w, 1, color, [0, 0, -0.5]).build();
+function armSegment(w: number, color: number, classic = false) {
+  const gb = new GeoBuilder();
+  if (classic) gb.box(w, w, 1, color, [0, 0, -0.5]);
+  else gb.add(chamferBox(w, w, 1, 0.022, true, 99).scale(1, 1, 1), color, [0, 0, -0.5]);
+  const g = gb.build();
   return new THREE.Mesh(g, VC_MAT);
 }
 
@@ -442,34 +466,87 @@ const TEAM_COL = {
 };
 const SKIN = 0xc79a72;
 
-export function buildCharacter(team: Team | 'H'): CharacterModel {
+const LEATHER = 0x2a221c, STRAP = 0x23201c, BRASS = 0xb08d3c, LENS = 0x3a5a6a;
+
+/**
+ * Personagem low poly. O visual estilizado (padrão) tem peças chanfradas e camadas de equipamento:
+ * colete com bolsos, cinto, joelheiras, botas com sola, capacete com óculos (CT), balaclava e cachecol (TR).
+ * classic=true monta o boneco antigo de caixas (só para a comparação do lookdev).
+ */
+export function buildCharacter(team: Team | 'H', classic = false): CharacterModel {
   const col = TEAM_COL[team];
+  const rich = !classic;
+  const B = (g: GeoBuilder, w: number, h: number, d: number, color: number, pos: [number, number, number], c = 0.025, rot?: [number, number, number]) =>
+    rich ? g.cbox(w, h, d, color, pos, c, rot) : g.box(w, h, d, color, pos, rot);
   const root = new THREE.Group();
   const hips = new THREE.Group(); hips.position.y = 0.92; root.add(hips);
   const mkLeg = (x: number) => {
     const leg = new THREE.Group(); leg.position.set(x, 0, 0); hips.add(leg);
-    const th = new GeoBuilder().box(0.17, 0.46, 0.19, col.pants, [0, -0.23, 0]).mesh(); leg.add(th);
+    const tg = new GeoBuilder();
+    B(tg, 0.17, 0.46, 0.19, col.pants, [0, -0.23, 0]);
+    if (rich) {
+      // bolso lateral da calça cargo
+      tg.cbox(0.04, 0.15, 0.13, shadeHex(col.pants, 0.85), [Math.sign(x) * 0.1, -0.26, 0.0], 0.012);
+      if (x > 0 && team !== 'H') { tg.cbox(0.05, 0.16, 0.1, LEATHER, [0.11, -0.14, -0.02], 0.012); tg.cbox(0.065, 0.03, 0.12, STRAP, [0.11, -0.25, -0.02], 0.008); } // coldre
+    }
+    leg.add(tg.mesh());
     const shin = new THREE.Group(); shin.position.y = -0.46; leg.add(shin);
-    const sm = new GeoBuilder().box(0.15, 0.4, 0.17, col.pants, [0, -0.2, 0]).box(0.16, 0.08, 0.26, col.boot, [0, -0.42, -0.04]).mesh();
-    shin.add(sm);
+    const sg = new GeoBuilder();
+    B(sg, 0.15, 0.4, 0.17, col.pants, [0, -0.2, 0]);
+    if (rich) {
+      sg.cbox(0.17, 0.05, 0.28, 0x151311, [0, -0.435, -0.04], 0.015); // sola
+      sg.cbox(0.16, 0.12, 0.25, col.boot, [0, -0.36, -0.035], 0.03); // bota
+      sg.cbox(0.165, 0.06, 0.18, col.boot, [0, -0.28, 0.0], 0.02); // cano da bota
+      sg.cbox(0.06, 0.07, 0.02, shadeHex(col.boot, 1.4), [0, -0.33, -0.16], 0.008); // cadarço
+      if (team !== 'H') sg.cbox(0.15, 0.13, 0.05, shadeHex(col.vest, 0.9), [0, -0.04, -0.1], 0.02); // joelheira
+    } else sg.box(0.16, 0.08, 0.26, col.boot, [0, -0.42, -0.04]);
+    shin.add(sg.mesh());
     return { leg, shin };
   };
   const L = mkLeg(-0.11), Rr = mkLeg(0.11);
   const upper = new THREE.Group(); hips.add(upper);
   const ub = new GeoBuilder();
-  ub.box(0.44, 0.56, 0.25, col.shirt, [0, 0.3, 0]);
-  ub.box(0.46, 0.38, 0.29, col.vest, [0, 0.34, 0]);
-  ub.box(0.12, 0.08, 0.03, col.accent, [0.12, 0.42, -0.15]);
-  ub.box(0.14, 0.12, 0.14, SKIN, [0, 0.62, 0]);
+  B(ub, 0.44, 0.56, 0.25, col.shirt, [0, 0.3, 0], 0.04);
+  if (team === 'H') {
+    B(ub, 0.46, 0.38, 0.27, col.vest, [0, 0.34, 0], 0.04);
+    if (rich) { ub.cbox(0.2, 0.06, 0.04, shadeHex(col.shirt, 0.9), [0, 0.56, -0.12], 0.01); ub.cbox(0.46, 0.06, 0.27, 0x3a2a22, [0, 0.03, 0], 0.01); } // gola e cinto
+  } else {
+    B(ub, 0.46, 0.38, 0.29, col.vest, [0, 0.34, 0], 0.045);
+    B(ub, 0.12, 0.08, 0.03, col.accent, [0.12, 0.42, -0.15], 0.008);
+    if (rich) {
+      // alças do colete, cinto com fivela
+      for (const sx of [-0.13, 0.13]) ub.cbox(0.08, 0.06, 0.29, shadeHex(col.vest, 0.85), [sx, 0.55, 0], 0.012);
+      ub.cbox(0.47, 0.07, 0.28, STRAP, [0, 0.04, 0], 0.015);
+      ub.cbox(0.06, 0.05, 0.02, BRASS, [0, 0.04, -0.145], 0.008);
+      // bolsos de carregador e rádio
+      for (const sx of [-0.13, -0.02, 0.09]) ub.cbox(0.09, 0.13, 0.05, shadeHex(col.vest, 0.82), [sx, 0.24, -0.165], 0.012);
+      ub.cbox(0.07, 0.11, 0.05, shadeHex(col.vest, 0.75), [-0.14, 0.43, -0.165], 0.012);
+      ub.cbox(0.02, 0.1, 0.02, 0x1b1c1e, [-0.16, 0.53, -0.165], 0.004); // antena
+      // remendo do time no ombro
+      ub.cbox(0.02, 0.07, 0.07, col.accent, [0.31, 0.47, -0.02], 0.006);
+      if (team === 'CT') {
+        ub.cbox(0.3, 0.36, 0.1, shadeHex(col.vest, 0.9), [0, 0.32, 0.19], 0.03); // mochila de hidratação
+        ub.cbox(0.22, 0.06, 0.04, shadeHex(col.vest, 0.75), [0, 0.42, 0.25], 0.01);
+      } else {
+        ub.cbox(0.22, 0.09, 0.22, col.accent, [0, 0.6, -0.01], 0.03); // cachecol
+        ub.cbox(0.06, 0.62, 0.05, LEATHER, [0.02, 0.3, -0.16], 0.012, [0, 0, 0.72]); // bandoleira
+        ub.cbox(0.2, 0.24, 0.09, 0x4a3a26, [0.12, 0.2, 0.17], 0.025); // bornal nas costas
+      }
+    }
+  }
+  B(ub, 0.14, 0.12, 0.14, SKIN, [0, 0.62, 0], 0.02);
   // ombros (os braços em si são articulados, veja poseCharacter)
-  ub.box(0.13, 0.12, 0.2, col.shirt, [0.25, 0.5, -0.02]);
-  ub.box(0.13, 0.12, 0.2, col.shirt, [-0.25, 0.5, -0.02]);
+  B(ub, 0.13, 0.12, 0.2, col.shirt, [0.25, 0.5, -0.02], 0.03);
+  B(ub, 0.13, 0.12, 0.2, col.shirt, [-0.25, 0.5, -0.02], 0.03);
   upper.add(ub.mesh());
   const mkArm = (side: 1 | -1): Arm => {
+    const hg = new GeoBuilder();
+    B(hg, 0.095, 0.1, 0.1, team === 'H' ? SKIN : 0x2a2622, [0, 0, 0], 0.02);
+    if (rich && team !== 'H') hg.cbox(0.1, 0.03, 0.06, 0x3a3630, [0, 0.045, -0.01], 0.008); // protetor dos nós dos dedos
     const arm: Arm = {
       shoulder: new THREE.Vector3(0.25 * side, 0.5, side < 0 ? -0.08 : -0.02),
-      upper: armSegment(0.12, col.shirt), fore: armSegment(0.105, col.shirt),
-      hand: new THREE.Mesh(new GeoBuilder().box(0.095, 0.1, 0.1, 0x2a2622, [0, 0, 0]).build(), VC_MAT),
+      upper: armSegment(0.12, col.shirt, classic), fore: armSegment(0.105, team === 'H' ? col.shirt : shadeHex(col.shirt, 0.92), classic),
+      hand: new THREE.Mesh(hg.build(), VC_MAT),
       side,
     };
     upper.add(arm.upper, arm.fore, arm.hand);
@@ -478,16 +555,32 @@ export function buildCharacter(team: Team | 'H'): CharacterModel {
   const arms = { R: mkArm(1), L: mkArm(-1) };
   const head = new THREE.Group(); head.position.y = 0.78; upper.add(head);
   const hb = new GeoBuilder();
-  hb.box(0.24, 0.27, 0.26, SKIN, [0, 0, 0]);
+  B(hb, 0.24, 0.27, 0.26, SKIN, [0, 0, 0], 0.035);
+  if (rich) {
+    hb.cbox(0.04, 0.06, 0.04, shadeHex(SKIN, 0.92), [0, -0.01, -0.14], 0.01); // nariz
+    for (const e of [-1, 1]) hb.cbox(0.03, 0.07, 0.05, shadeHex(SKIN, 0.9), [e * 0.125, 0, 0.01], 0.008); // orelhas
+  }
   if (team === 'H') {
-    hb.box(0.25, 0.08, 0.27, col.head, [0, 0.13, 0.01]); // cabelo
+    B(hb, 0.25, 0.08, 0.27, col.head, [0, 0.13, 0.01], 0.02); // cabelo
+    if (rich) hb.cbox(0.25, 0.14, 0.06, col.head, [0, 0.05, 0.11], 0.02);
   } else if (team === 'CT') {
-    hb.box(0.28, 0.13, 0.3, col.head, [0, 0.11, 0.01]);
-    hb.box(0.2, 0.05, 0.04, 0x111418, [0, 0.03, -0.13]);
+    B(hb, 0.28, 0.13, 0.3, col.head, [0, 0.11, 0.01], 0.05);
+    B(hb, 0.2, 0.05, 0.04, 0x111418, [0, 0.03, -0.13], 0.01);
+    if (rich) {
+      hb.cbox(0.3, 0.04, 0.32, shadeHex(col.head, 0.85), [0, 0.06, 0.01], 0.012); // aba do capacete
+      for (const e of [-1, 1]) hb.cbox(0.02, 0.04, 0.16, 0x1b1c1e, [e * 0.15, 0.09, 0.01], 0.006); // trilhos
+      hb.cbox(0.07, 0.05, 0.04, 0x1b1c1e, [0, 0.15, -0.15], 0.01); // suporte do NVG
+      for (const e of [-1, 1]) hb.cbox(0.075, 0.045, 0.02, LENS, [e * 0.05, 0.14, -0.155], 0.008); // óculos sobre o capacete
+      hb.cbox(0.2, 0.08, 0.04, 0x2e3a2c, [0, -0.08, -0.12], 0.015); // balaclava na boca
+    }
   } else {
-    hb.box(0.255, 0.18, 0.27, col.head, [0, 0.06, 0.0]);
-    hb.box(0.2, 0.05, 0.02, SKIN, [0, 0.02, -0.135]);
-    hb.box(0.26, 0.06, 0.275, col.accent, [0, 0.14, 0]);
+    B(hb, 0.255, 0.18, 0.27, col.head, [0, 0.06, 0.0], 0.03);
+    B(hb, 0.2, 0.05, 0.02, SKIN, [0, 0.02, -0.135], 0.006);
+    B(hb, 0.26, 0.06, 0.275, col.accent, [0, 0.14, 0], 0.015);
+    if (rich) {
+      hb.cbox(0.25, 0.12, 0.05, col.head, [0, -0.08, -0.115], 0.02); // pano cobrindo a boca
+      hb.cbox(0.08, 0.16, 0.03, col.accent, [0.06, 0.06, 0.15], 0.01); // ponta da faixa
+    }
   }
   head.add(hb.mesh());
   const weaponHolder = new THREE.Group();
@@ -498,6 +591,9 @@ export function buildCharacter(team: Team | 'H'): CharacterModel {
     weaponId: '', weapon: null, team: team === 'H' ? 'T' : team, phase: Math.random() * 6, deadT: 0, tag: null, arms, poseKey: '',
   };
 }
+
+const _sc = new THREE.Color();
+function shadeHex(c: number, f: number) { return _sc.setHex(c).multiplyScalar(f).getHex(); }
 
 export function setCharacterWeapon(c: CharacterModel, id: WeaponId, skin = '') {
   const key = skin ? `${id}|${skin}` : id;

@@ -10,7 +10,10 @@ import type { Finish } from './look';
 
 export type Sink = (g: THREE.BufferGeometry, f?: Finish) => void;
 const col = new THREE.Color();
-const shade = (c: number, f: number) => { col.setHex(c).multiplyScalar(f); return col.getHex(); };
+export const shade = (c: number, f: number) => { col.setHex(c).multiplyScalar(f); return col.getHex(); };
+const _hsl = { h: 0, s: 0, l: 0 };
+/** Reduz a saturação (o ACES realça demais tijolo e laranjas). */
+export const desat = (c: number, k: number) => { col.setHex(c).getHSL(_hsl); col.setHSL(_hsl.h, _hsl.s * k, _hsl.l); return col.getHex(); };
 
 /**
  * Caixa com as 12 arestas chanfradas (faces planas, visual facetado).
@@ -136,6 +139,34 @@ export class Rich {
   }
 }
 
+// ------------------------------------------------------------------ peças comuns
+export type At = (t: number, out: number) => { x: number; z: number };
+
+/** Ameias ao longo das bordas do topo; com gap/hVar vira ruína irregular. */
+export function crenels(r: Rich, b: Box, o: { color: number; spacing?: number; hw?: number; depth?: number; h?: number; hVar?: number; gap?: number; f?: Finish }) {
+  const w = b.max.x - b.min.x, d = b.max.z - b.min.z, top = b.max.y;
+  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+  const alongX = w >= d, T = alongX ? d : w;
+  const sp = o.spacing ?? 1.6, hw = o.hw ?? 0.34, dp = o.depth ?? 0.42, h0 = o.h ?? 0.32, hv = o.hVar ?? 0.12;
+  const edge = (x0: number, z0: number, x1: number, z1: number, inward: [number, number]) => {
+    const len = Math.hypot(x1 - x0, z1 - z0), n = Math.floor(len / sp);
+    for (let i = 0; i < n; i++) {
+      if (o.gap && r.rnd() < o.gap) continue;
+      const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
+      const mh = h0 + r.rnd() * hv;
+      const ix = x + inward[0] * (dp / 2 - 0.05), iz = z + inward[1] * (dp / 2 - 0.05);
+      const thin = !inward[0] && !inward[1];
+      const ex = thin ? (alongX ? hw : T / 2 + 0.05) : inward[0] ? dp / 2 : hw, ez = thin ? (alongX ? T / 2 + 0.05 : hw) : inward[1] ? dp / 2 : hw;
+      r.cbox(ix - ex, top, iz - ez, ix + ex, top + mh, iz + ez, o.color, { c: 0.08, f: o.f });
+    }
+  };
+  if (T > 1.2) {
+    edge(b.min.x, b.min.z, b.max.x, b.min.z, [0, 1]); edge(b.min.x, b.max.z, b.max.x, b.max.z, [0, -1]);
+    edge(b.min.x, b.min.z, b.min.x, b.max.z, [1, 0]); edge(b.max.x, b.min.z, b.max.x, b.max.z, [-1, 0]);
+  } else if (alongX) edge(b.min.x, cz, b.max.x, cz, [0, 0]);
+  else edge(cx, b.min.z, cx, b.max.z, [0, 0]);
+}
+
 // ------------------------------------------------------------------ Sahel
 const WOOD = 0x6b4a2c, WOOD_L = 0x8a6238, CLAY = 0xb5623a, LAMP = 0xffb35c;
 const SHUTTERS = [0x2f7f8a, 0x3a6fb0, 0x9c3b2f, 0x4f8a4a];
@@ -153,24 +184,7 @@ export function sahelWall(r: Rich, b: Box, theme: { cornice: number; sill: numbe
   r.cbox(b.min.x - 0.17, top - 0.16, b.min.z - 0.17, b.max.x + 0.17, top, b.max.z + 0.17, shade(theme.cornice, 1.04), { c: 0.05 });
   const alongX = w >= d;
   const L = alongX ? w : d, T = alongX ? d : w;
-  // ameias só nas bordas do topo (silhueta recortada contra o céu)
-  const mc = shade(b.color, 1.03);
-  const edge = (x0: number, z0: number, x1: number, z1: number, inward: [number, number]) => {
-    const len = Math.hypot(x1 - x0, z1 - z0), n = Math.floor(len / 1.6);
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
-      const mh = 0.32 + r.rnd() * 0.12, hw = 0.34, dp = 0.42;
-      const ix = x + inward[0] * (dp / 2 - 0.05), iz = z + inward[1] * (dp / 2 - 0.05);
-      const thin = !inward[0] && !inward[1];
-      const ex = thin ? (alongX ? hw : T / 2 + 0.05) : inward[0] ? dp / 2 : hw, ez = thin ? (alongX ? T / 2 + 0.05 : hw) : inward[1] ? dp / 2 : hw;
-      r.cbox(ix - ex, top, iz - ez, ix + ex, top + mh, iz + ez, mc, { c: 0.08 });
-    }
-  };
-  if (T > 1.2) {
-    edge(b.min.x, b.min.z, b.max.x, b.min.z, [0, 1]); edge(b.min.x, b.max.z, b.max.x, b.max.z, [0, -1]);
-    edge(b.min.x, b.min.z, b.min.x, b.max.z, [1, 0]); edge(b.max.x, b.min.z, b.max.x, b.max.z, [-1, 0]);
-  } else if (alongX) edge(b.min.x, cz, b.max.x, cz, [0, 0]);
-  else edge(cx, b.min.z, cx, b.max.z, [0, 0]);
+  crenels(r, b, { color: shade(b.color, 1.03) });
   if (L < 3) return;
   for (const side of [-1, 1]) {
     const fx = alongX ? 0 : side, fz = alongX ? side : 0;
@@ -183,15 +197,15 @@ export function sahelWall(r: Rich, b: Box, theme: { cornice: number; sill: numbe
     // vigas de madeira saindo da parede, em duas fileiras (cara de arquitetura sudano-saheliana)
     for (const y of [top - 0.75, top - 2.0]) {
       if (y < 2.4) continue;
-      for (let t = -L / 2 + 0.6; t < L / 2 - 0.4; t += 1.15) {
+      for (let t = -L / 2 + 0.6; t < L / 2 - 0.4; t += 1.5) {
         const p = at(t + (r.rnd() - 0.5) * 0.15, 0.16);
-        r.piece(0.13, 0.13, 0.36 + r.rnd() * 0.1, WOOD, p.x, y, p.z, ry + Math.PI / 2, { c: 0.02 });
+        r.piece(0.13, 0.13, 0.36 + r.rnd() * 0.1, WOOD, p.x, y, p.z, ry + Math.PI / 2);
       }
     }
     // janelas, toldos e lanternas em trechos de 4 m
     for (let s = -L / 2 + 2; s < L / 2 - 1.5; s += 4) {
       const roll = r.rnd();
-      if (roll < 0.42) sahelWindow(r, at, s, ry, fx, fz, theme.sill);
+      if (roll < 0.42) shutterWindow(r, at, s, ry, fx, fz, theme.sill);
       else if (roll < 0.58) sahelAwning(r, at, s, ry, fx + fz);
       else if (roll < 0.7) sahelLamp(r, at, s, ry);
     }
@@ -204,12 +218,13 @@ export function sahelWall(r: Rich, b: Box, theme: { cornice: number; sill: numbe
   }
 }
 
-type At = (t: number, out: number) => { x: number; z: number };
-
-function sahelWindow(r: Rich, at: At, s: number, ry: number, fx: number, fz: number, sill: number) {
-  const y0 = 2.45, wh = 1.3, ww = 0.95;
+/** Janela com moldura, verga, peitoril e venezianas abertas. */
+export function shutterWindow(r: Rich, at: At, s: number, ry: number, fx: number, fz: number, sill: number,
+  o: { y0?: number; wh?: number; shutters?: number[]; frame?: number; lintel?: number; pane?: number; paneF?: Finish; noShutters?: boolean } = {}) {
+  const y0 = o.y0 ?? 2.45, wh = o.wh ?? 1.3, ww = 0.95;
+  const WOOD_L = o.frame ?? 0x8a6238, WOOD = o.lintel ?? 0x6b4a2c;
   const p = at(s, 0.02), f = at(s, 0.06);
-  r.piece(ww, wh, 0.04, 0x1b2430, p.x, y0, p.z, ry, { f: 'satin' }); // vidro escuro
+  r.piece(ww, wh, 0.04, o.pane ?? 0x1b2430, p.x, y0, p.z, ry, { f: o.paneF ?? 'satin' }); // vidro
   // moldura
   r.piece(ww + 0.16, 0.08, 0.08, WOOD_L, f.x, y0 + wh, f.z, ry);
   r.piece(ww + 0.16, 0.08, 0.08, WOOD_L, f.x, y0 - 0.08, f.z, ry);
@@ -219,7 +234,8 @@ function sahelWindow(r: Rich, at: At, s: number, ry: number, fx: number, fz: num
   const v = at(s, 0.1); r.piece(ww + 0.6, 0.16, 0.2, WOOD, v.x, y0 + wh + 0.08, v.z, ry);
   const pe = at(s, 0.12); r.piece(ww + 0.3, 0.08, 0.24, sill, pe.x, y0 - 0.16, pe.z, ry);
   // venezianas abertas para fora (folha de 0,5 m girada ~65° a partir da parede)
-  const c = r.pick(SHUTTERS);
+  if (o.noShutters) return;
+  const c = r.pick(o.shutters ?? SHUTTERS);
   const ax = fz !== 0 ? 1 : 0, az = fx !== 0 ? 1 : 0; // direção ao longo da parede
   const ang = 1.15;
   for (const e of [-1, 1]) {
@@ -240,22 +256,21 @@ function sahelAwning(r: Rich, at: At, s: number, ry: number, out: number) {
   for (let i = 0; i < n; i++) {
     const t = s - width / 2 + (i + 0.5) * (width / n);
     const p = at(t, run / 2 + 0.02);
-    r.piece(width / n + 0.005, 0.03, depth, i % 2 ? c1 : c0, p.x, y - drop / 2, p.z, ry, { rotX: tilt, c: 0.005 });
+    r.piece(width / n + 0.005, 0.03, depth, i % 2 ? c1 : c0, p.x, y - drop / 2, p.z, ry, { rotX: tilt });
   }
   // franja na ponta
   const fr = at(s, run + 0.02);
-  r.piece(width, 0.16, 0.03, c1, fr.x, y - drop - 0.16, fr.z, ry, { c: 0.005 });
+  r.piece(width, 0.16, 0.03, c1, fr.x, y - drop - 0.16, fr.z, ry);
   // mãos-francesas
   for (const e of [-1, 1]) { const q = at(s + e * (width / 2 - 0.06), run * 0.45); r.piece(0.04, 0.04, run * 0.95, WOOD, q.x, y - drop - 0.35, q.z, ry, { rotX: -0.6 * out }); }
 }
 
-function sahelLamp(r: Rich, at: At, s: number, ry: number) {
-  const y = 2.85;
+export function sahelLamp(r: Rich, at: At, s: number, ry: number, y = 2.85, glow = LAMP) {
   const arm = at(s, 0.18);
   r.piece(0.05, 0.05, 0.36, 0x2b2b2b, arm.x, y + 0.42, arm.z, ry + Math.PI / 2, { f: 'metal' });
   const l = at(s, 0.34);
   r.piece(0.24, 0.05, 0.24, 0x2b2b2b, l.x, y + 0.36, l.z, ry, { f: 'metal' });
-  r.piece(0.2, 0.32, 0.2, LAMP, l.x, y + 0.04, l.z, ry, { f: 'emit', c: 0.03 });
+  r.piece(0.2, 0.32, 0.2, glow, l.x, y + 0.04, l.z, ry, { f: 'emit', c: 0.03 });
   r.piece(0.24, 0.04, 0.24, 0x2b2b2b, l.x, y, l.z, ry, { f: 'metal' });
 }
 

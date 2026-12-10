@@ -116,6 +116,12 @@ const PORTO: MapSpec = {
     skyTop: 0x7c9bb8, skyBottom: 0xd8dde0, fog: 0xc9d2d8, ground: 0x2f5f7a, hills: 0x5f6a70,
     hemiSky: 0xeef3ff, hemiGround: 0x5a5f66, hemiIntensity: 1.5, sun: 0xfff4e6, sunIntensity: 2.0,
     cornice: 0xb9bec2, windows: [0x2b3a46, 0x3d4c58], sill: 0xa9aeb2, windowRate: 0.35,
+    // manhã fria no porto: sol dourado baixo, sombra azulada, maresia acinzentada
+    look: {
+      exposure: 0.95, sun: 0xffd09a, sunIntensity: 3.0, sunElev: 30, sunAz: 140,
+      fillSky: 0x8fb0dc, fillGround: 0x7a7a70, fillIntensity: 1.6, envIntensity: 0.85,
+      skyTop: 0x3f6fa8, skyHorizon: 0xe6d2b4, haze: 0xb4c4d0, shadow: 0.82,
+    },
   },
   extra: (b) => {
     const red = 0x9a3b2e, blue = 0x2f5a8a, green = 0x3f6a4a, yellow = 0xb08a2e;
@@ -172,6 +178,12 @@ const VILA: MapSpec = {
     skyTop: 0x4f97e0, skyBottom: 0xf4f0e6, fog: 0xe6eef5, ground: 0x8fa36a, hills: 0x7a9a5a,
     hemiSky: 0xfffaf0, hemiGround: 0x9c8a70, hemiIntensity: 1.55, sun: 0xfff6e0, sunIntensity: 2.2,
     cornice: 0xc96a42, windows: [0x2f5f8a, 0x3a6a4a], sill: 0xf0e8d8, windowRate: 0.7,
+    // tarde mediterrânea: sol alto e quente, céu azul forte
+    look: {
+      exposure: 1.0, sun: 0xfff0d2, sunIntensity: 3.1, sunElev: 46, sunAz: 205,
+      fillSky: 0xa8c8f0, fillGround: 0xc0a47c, fillIntensity: 1.45, envIntensity: 0.85,
+      skyTop: 0x3584d6, skyHorizon: 0xeef0ea, haze: 0xdde6ea, shadow: 0.78,
+    },
   },
   extra: (b) => {
     // fonte da praça
@@ -227,6 +239,12 @@ const USINA: MapSpec = {
     skyTop: 0x8a96a2, skyBottom: 0xc9ccc8, fog: 0xb5bab8, ground: 0x5d6058, hills: 0x4e5550,
     hemiSky: 0xe6ecf0, hemiGround: 0x5a5c58, hemiIntensity: 1.45, sun: 0xf0f2f5, sunIntensity: 1.6,
     cornice: 0x5d6266, windows: [0x23303a, 0x3a3f2a], sill: 0x7d8286, windowRate: 0.4,
+    // fim de tarde industrial: sol laranja rasante contra céu azul-chumbo
+    look: {
+      exposure: 1.1, sun: 0xffb070, sunIntensity: 2.9, sunElev: 22, sunAz: 250,
+      fillSky: 0x8a9cc8, fillGround: 0x7a6a5a, fillIntensity: 1.6, envIntensity: 0.9,
+      skyTop: 0x3f4f70, skyHorizon: 0xf0a878, haze: 0xb8a090, shadow: 0.8,
+    },
   },
   extra: (b) => {
     const steel = 0x5f676c, rust = 0x7a4a32, yellow = 0xb09a3a;
@@ -280,6 +298,12 @@ const GELO: MapSpec = {
     skyTop: 0xa9bccd, skyBottom: 0xeef2f5, fog: 0xe4ebf0, ground: 0xeef3f7, hills: 0xf2f6f9,
     hemiSky: 0xf4f8ff, hemiGround: 0x8b96a2, hemiIntensity: 1.6, sun: 0xfdfbf5, sunIntensity: 1.9,
     cornice: 0xf5f8fa, windows: [0x2a3540, 0x4a3a2a], sill: 0xe8eef2, windowRate: 0.3,
+    // inverno limpo: sol baixo pêssego, sombras azuis sobre a neve
+    look: {
+      exposure: 1.25, sun: 0xffe2c4, sunIntensity: 4.0, sunElev: 28, sunAz: 160,
+      fillSky: 0x9cc0f0, fillGround: 0xd8e2ee, fillIntensity: 1.7, envIntensity: 0.9,
+      skyTop: 0x4a7cb8, skyHorizon: 0xf4e2d8, haze: 0xdfe6ee, shadow: 0.75,
+    },
   },
   extra: (b) => {
     const cabin = 0x7a5a3e, roof = 0xeef3f7;
@@ -332,6 +356,12 @@ const TEMPLO: MapSpec = {
     skyTop: 0x8fb3a8, skyBottom: 0xe8e2c8, fog: 0xc9d2b8, ground: 0x3f5a2e, hills: 0x2f4a26,
     hemiSky: 0xf5f2dd, hemiGround: 0x4a5a34, hemiIntensity: 1.5, sun: 0xfff0c8, sunIntensity: 2.0,
     cornice: 0x6a7454, windows: [0x1f2a18, 0x2a2a1f], sill: 0x8a9070, windowRate: 0.25,
+    // selva na hora dourada: sol quente filtrado, névoa esverdeada
+    look: {
+      exposure: 1.0, sun: 0xffd08a, sunIntensity: 2.9, sunElev: 32, sunAz: 300,
+      fillSky: 0x9ec0d0, fillGround: 0x6a6448, fillIntensity: 1.5, envIntensity: 0.8,
+      skyTop: 0x3f86a8, skyHorizon: 0xf2deb0, haze: 0xcfcfb0, shadow: 0.8,
+    },
   },
   extra: (b) => {
     const moss = 0x6e7a5c, stone = 0x8e9478;

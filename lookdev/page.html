@@ -1,5 +1,5 @@
-<title>Prévia visual Sahel</title>
-<meta name="claude:search" content="Prévia 3D interativa do mapa Sahel do Ebrashot, um FPS low poly de navegador. Mostra o visual atual e o novo visual estilizado lado a lado, com divisória arrastável, câmeras prontas nos bombsites e controles de sol, exposição e névoa. Parece um comparador antes e depois de um editor de jogo.">
+<title>Prévia visual Ebrashot</title>
+<meta name="claude:search" content="Prévia 3D interativa dos seis mapas do Ebrashot, um FPS low poly de navegador, com personagens e armas. Mostra o visual atual e o novo visual estilizado lado a lado, com divisória arrastável, seletor de mapa, câmeras nos bombsites, close dos personagens, vitrine de armas e controles de sol, exposição e névoa.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -28,7 +28,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system
 header{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));pointer-events:none}
 h1{margin:0;font:700 clamp(26px,3vw,36px)/1.05 'Barlow Condensed',sans-serif;letter-spacing:-.01em;text-shadow:0 1px 8px rgba(0,0,0,.5)}
 h1 small{display:block;font:500 14px/1.3 Barlow,sans-serif;color:var(--ink);opacity:.86;letter-spacing:0}
-.seg{display:flex;background:var(--panel);border:1px solid var(--line);pointer-events:auto;margin-left:auto}
+.seg{display:flex;background:var(--panel);border:1px solid var(--line);pointer-events:auto}
+.seg.maps{margin-left:auto;flex-wrap:wrap}
 button{font:600 14px Barlow,sans-serif;color:var(--ink);background:transparent;border:0;padding:0 14px;min-height:40px;cursor:pointer}
 button:hover{background:rgba(244,234,216,.08)}
 button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -56,18 +57,27 @@ input[type=range]{width:100%;accent-color:var(--sun);height:24px}
   details{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 108px);left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));width:auto}
   details:not([open]){left:auto}
   .pane{max-height:46vh;overflow:auto}
-  .seg{margin-left:0}
+  .seg{margin-left:0}.seg.maps{margin-left:0}
+  .seg button{padding:0 10px}
   .tag{top:calc(env(safe-area-inset-top,0px) + 118px)}
 }
 </style>
 <div id="view" data-mode="split">
-  <canvas id="cv" aria-label="Cena 3D do mapa Sahel"></canvas>
+  <canvas id="cv" aria-label="Cena 3D do mapa selecionado"></canvas>
   <span class="tag l">Antes: visual atual</span>
   <span class="tag r">Depois: estilizado</span>
   <div id="handle" role="slider" aria-label="Divisória antes e depois" tabindex="0"></div>
 </div>
 <header>
-  <h1>Sahel, etapa 1<small>Luz, atmosfera, materiais e geometria. Arraste a divisória; gire a câmera arrastando a cena.</small></h1>
+  <h1><span id="mapname">Sahel</span>: visual estilizado<small>Mapas, personagens e armas. Arraste a divisória; gire a câmera arrastando a cena.</small></h1>
+  <div class="seg maps" role="group" aria-label="Mapa">
+    <button data-map="sahel" aria-pressed="true">Sahel</button>
+    <button data-map="porto">Porto</button>
+    <button data-map="vila">Vila</button>
+    <button data-map="usina">Usina</button>
+    <button data-map="gelo">Gelo</button>
+    <button data-map="templo">Templo</button>
+  </div>
   <div class="seg" role="group" aria-label="Comparação">
     <button data-mode="split" aria-pressed="true">Comparar</button>
     <button data-mode="before">Antes</button>
@@ -85,18 +95,18 @@ input[type=range]{width:100%;accent-color:var(--sun);height:24px}
     <button id="reset" type="button">Voltar ao padrão</button>
     <p id="stats"></p>
     <p id="fps"></p>
-    <p class="note">Os quatro jogadores estão lá para conferir se o cenário novo não camufla o inimigo.</p>
+    <p class="note">Os quatro jogadores estão lá para conferir se o cenário novo não camufla o inimigo. Os ajustes valem para o mapa aberto.</p>
   </div>
 </details>
 <nav class="shots" aria-label="Câmeras">
   <button data-shot="a">Bombsite A</button>
   <button data-shot="b">Bombsite B</button>
   <button data-shot="meio">Meio</button>
-  <button data-shot="long">Long do A</button>
-  <button data-shot="tr">Spawn TR</button>
+  <button data-shot="perto">Personagens</button>
+  <button data-shot="armas">Armas</button>
   <button data-shot="alto">Vista aérea</button>
 </nav>
-<div id="loading">Montando o mapa...</div>
+<div id="loading">Montando o mapa…</div>
 <script>
 {const out=(i,f)=>{const el=document.getElementById(i),o=document.getElementById('o-'+i);const u=()=>{o.textContent=f(+el.value)};el.addEventListener('input',u);u();};
 out('elev',v=>v+'°');out('az',v=>v+'°');out('exp',v=>v.toFixed(2));out('fog',v=>v+' m');

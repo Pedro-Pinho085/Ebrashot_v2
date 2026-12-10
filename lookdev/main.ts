@@ -6,7 +6,8 @@ import type { MapData, MapLook } from '../src/shared/map';
 import { buildMap } from '../src/shared/maps';
 import { aimSun, applyLook, sunDir } from '../src/client/render/look';
 import { buildDynamicMeshes, buildMapMesh } from '../src/client/render/mapMesh';
-import { buildCharacter, poseCharacter, setCharacterWeapon } from '../src/client/render/models';
+import { CLASSIC_VC_MAT, CLASSIC_WEAPON_MAT, VC_MAT, WEAPON_MAT, buildCharacter, buildWeaponCached, poseCharacter, setCharacterWeapon } from '../src/client/render/models';
+import type { WeaponId } from '../src/shared/weapons';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const view = $('view');
@@ -18,8 +19,10 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setScissorTest(true);
 
-const map: MapData = buildMap('sahel');
-const DEF: MapLook = { ...map.theme.look! };
+const MAPS = ['sahel', 'porto', 'vila', 'usina', 'gelo', 'templo'] as const;
+type MapId = (typeof MAPS)[number];
+let map: MapData = buildMap('sahel');
+let DEF: MapLook = { ...map.theme.look! };
 const look: MapLook = { ...DEF };
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 520);
 const controls = new OrbitControls(camera, canvas);
@@ -37,30 +40,84 @@ function shadowCam(sun: THREE.DirectionalLight) {
 function shadows(g: THREE.Object3D) {
   g.traverse((o) => {
     const m = (o as THREE.Mesh).material;
-    if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhongMaterial)) { o.castShadow = true; o.receiveShadow = true; }
+    if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhongMaterial)) { o.castShadow = !o.userData.noCast; o.receiveShadow = true; }
   });
 }
 
-/** Dois jogadores no bombsite A e um no meio, para julgar a leitura do inimigo contra o cenário. */
-function addPlayers(scene: THREE.Scene) {
-  const put = (team: 'T' | 'CT', w: 'ak47' | 'm4a1' | 'awp', x: number, z: number, yaw: number) => {
-    const c = buildCharacter(team);
+/** Ponto livre (fora de blocos) mais perto de (x, z), procurando em espiral. */
+function free(x: number, z: number, pad = 0.6) {
+  const b = map.bounds;
+  const ok = (px: number, pz: number) => px > b.x0 + 1 && px < b.x1 - 1 && pz > b.z0 + 1 && pz < b.z1 - 1 &&
+    !map.boxes.some((k) => k.min.y < 2 && px > k.min.x - pad && px < k.max.x + pad && pz > k.min.z - pad && pz < k.max.z + pad);
+  for (let r = 0; r < 14; r += 0.5) for (let a = 0; a < 16; a++) {
+    const px = x + Math.cos((a / 16) * Math.PI * 2) * r, pz = z + Math.sin((a / 16) * Math.PI * 2) * r;
+    if (ok(px, pz)) return { x: px, z: pz };
+  }
+  return { x, z };
+}
+
+interface Spots { a: { x: number; z: number }; a2: { x: number; z: number }; mid: { x: number; z: number }; b: { x: number; z: number }; rack: { x: number; z: number } }
+let spots: Spots;
+function computeSpots() {
+  const A = map.siteCenters.A, Bc = map.siteCenters.B;
+  const a = free(A.x, A.z), a2 = free(A.x - 2.5, A.z + 2.5), b = free(Bc.x, Bc.z), mid = free(0, 0);
+  spots = { a, a2, mid, b, rack: free(A.x + 5, A.z - 4, 2.5) };
+}
+
+/** Jogadores nos bombsites e no meio, para julgar a leitura do inimigo contra o cenário. */
+function addPlayers(scene: THREE.Scene, classic: boolean) {
+  const put = (team: 'T' | 'CT' | 'H', w: WeaponId, p: { x: number; z: number }, yaw: number) => {
+    const c = buildCharacter(team, classic);
     setCharacterWeapon(c, w);
     poseCharacter(c, 'aim');
-    c.root.position.set(x, 0, z);
+    c.root.position.set(p.x, 0, p.z);
     c.root.rotation.y = yaw;
     shadows(c.root);
     scene.add(c.root);
   };
-  put('CT', 'm4a1', 31, -29, 0.4);
-  put('T', 'ak47', 27.5, -24.5, 2.7);
-  put('CT', 'awp', 1.5, -6, 3.0);
-  put('T', 'ak47', -1, 30, 0.2);
+  const face = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(from.x - to.x, from.z - to.z);
+  put('CT', 'm4a1', spots.a, face(spots.a, spots.a2));
+  put('T', 'ak47', spots.a2, face(spots.a2, spots.a));
+  put('CT', 'awp', spots.b, face(spots.b, spots.mid));
+  put('T', 'ak47', spots.mid, face(spots.mid, spots.b));
 }
 
+/** Vitrine de armas perto do bombsite A (só aparece na câmera "Armas"). */
+const RACK: WeaponId[] = ['ak47', 'm4a1', 'awp', 'deagle', 'mp9', 'nova', 'knife'];
+function buildRack(): THREE.Group {
+  const g = new THREE.Group();
+  RACK.forEach((id, i) => {
+    const w = buildWeaponCached(id);
+    w.root.position.set(0, 0.75 + i * 0.3, 0);
+    w.root.rotation.y = Math.PI / 2;
+    w.root.scale.setScalar(1.15);
+    g.add(w.root);
+  });
+  g.position.set(spots.rack.x, 0, spots.rack.z);
+  // a vitrine encara o sol: o lado das armas fica iluminado
+  const s = sunDir(look);
+  g.rotation.y = Math.atan2(s.x, s.z);
+  shadows(g);
+  return g;
+}
+
+/** Troca os materiais novos pelos antigos (lado "antes"). */
+function toClassic(o: THREE.Object3D) {
+  o.traverse((n) => {
+    const m = n as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (m.material === VC_MAT) m.material = CLASSIC_VC_MAT;
+    else if (m.material === WEAPON_MAT) m.material = CLASSIC_WEAPON_MAT;
+  });
+}
+
+let rackBefore: THREE.Group, rackAfter: THREE.Group;
+let oldTris = 0;
+
 // ---------------------------------------------------------------- cena "antes" (visual atual do jogo)
-const before = new THREE.Scene();
-{
+let before = new THREE.Scene();
+function buildBefore() {
+  before = new THREE.Scene();
   const th = map.theme;
   before.fog = new THREE.Fog(th.fog, 80, 260);
   before.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
@@ -71,8 +128,14 @@ const before = new THREE.Scene();
   before.add(sun, sun.target);
   const old = buildMapMesh({ ...map, theme: { ...th, look: undefined } });
   shadows(old);
+  oldTris = 0;
+  old.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.geometry.getAttribute('position')) oldTris += m.geometry.getAttribute('position').count / 3; });
+  oldTris = Math.round(oldTris / 1000);
   before.add(old, buildDynamicMeshes(map).group);
-  addPlayers(before);
+  addPlayers(before, true);
+  rackBefore = buildRack();
+  before.add(rackBefore);
+  toClassic(before);
 }
 
 // ---------------------------------------------------------------- cena "depois" (estilizado)
@@ -93,29 +156,70 @@ function buildAfter() {
   tris = 0; calls = 0;
   g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { calls++; tris += (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3; } });
   after.add(g, buildDynamicMeshes(map).group);
-  addPlayers(after);
+  addPlayers(after, false);
+  rackAfter = buildRack();
+  after.add(rackAfter);
   applyFog();
+  rackBefore.visible = rackAfter.visible = curShot === 'armas';
   $('stats').textContent = `Mapa: ${Math.round(tris / 1000)} mil triângulos em ${calls} chamadas de desenho (antes: ${oldTris} mil em 1)`;
 }
-let oldTris = 0;
-before.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.geometry.getAttribute('position')) oldTris += m.geometry.getAttribute('position').count / 3; });
-oldTris = Math.round(oldTris / 1000);
 
-// ---------------------------------------------------------------- câmeras
-const SHOTS: Record<string, [number[], number[]]> = {
-  a: [[19.5, 1.7, -17], [31, 1.2, -29]],
-  meio: [[0, 1.7, 22], [0, 2, -8]],
-  long: [[40, 1.7, 40], [40, 2.2, 4]],
-  b: [[-21, 1.7, -17], [-33, 1.4, -30]],
-  tr: [[-6, 1.7, 52], [12, 2.5, 44]],
-  alto: [[64, 58, 52], [0, 0, -4]],
-};
+// ---------------------------------------------------------------- câmeras (calculadas por mapa)
+let curShot = 'a';
+function shotFor(k: string): [THREE.Vector3, THREE.Vector3] {
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const toward = (p: { x: number; z: number }, d: number, pad = 0.6) => {
+    const len = Math.hypot(p.x, p.z) || 1;
+    return free(p.x - (p.x / len) * d, p.z - (p.z / len) * d, pad);
+  };
+  const b = map.bounds;
+  switch (k) {
+    case 'a': { const c = toward(spots.a, 13, 2); return [V(c.x, 1.7, c.z), V(spots.a.x, 1.2, spots.a.z)]; }
+    case 'b': { const c = toward(spots.b, 13, 2); return [V(c.x, 1.7, c.z), V(spots.b.x, 1.2, spots.b.z)]; }
+    case 'meio': { const c = free(0, b.z1 * 0.4, 1.2); return [V(c.x, 1.7, c.z), V(spots.mid.x, 1.5, spots.mid.z)]; }
+    case 'perto': {
+      // de lado para a dupla, do lado do sol (rosto e equipamento iluminados)
+      const m = { x: (spots.a.x + spots.a2.x) / 2, z: (spots.a.z + spots.a2.z) / 2 };
+      let px = -(spots.a2.z - spots.a.z), pz = spots.a2.x - spots.a.x;
+      const pl = Math.hypot(px, pz) || 1; px /= pl; pz /= pl;
+      const s = sunDir(look);
+      if (px * s.x + pz * s.z < 0) { px = -px; pz = -pz; }
+      return [V(m.x + px * 3.4, 1.5, m.z + pz * 3.4), V(m.x, 1.1, m.z)];
+    }
+    case 'armas': {
+      const s = sunDir(look), l = Math.hypot(s.x, s.z) || 1;
+      return [V(spots.rack.x + (s.x / l) * 3.6 - (s.z / l) * 0.9, 1.6, spots.rack.z + (s.z / l) * 3.6 + (s.x / l) * 0.9), V(spots.rack.x, 1.5, spots.rack.z)];
+    }
+    default: return [V(b.x1 * 1.35, 58, b.z1 * 0.95), V(0, 0, -4)];
+  }
+}
 function shot(k: string) {
-  const [p, t] = SHOTS[k];
-  camera.position.fromArray(p);
-  controls.target.fromArray(t);
+  curShot = k;
+  const [p, t] = shotFor(k);
+  camera.position.copy(p);
+  controls.target.copy(t);
   controls.update();
+  if (rackBefore) rackBefore.visible = rackAfter.visible = k === 'armas';
   document.querySelectorAll<HTMLButtonElement>('[data-shot]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.shot === k)));
+}
+
+function disposeScene(sc: THREE.Scene) {
+  sc.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.name.startsWith('map-')) m.geometry.dispose(); });
+}
+
+function loadMap(id: MapId) {
+  disposeScene(before); disposeScene(after);
+  map = buildMap(id);
+  DEF = { ...(map.theme.look ?? DEF) };
+  Object.assign(look, DEF);
+  computeSpots();
+  buildBefore();
+  buildAfter();
+  syncInputs();
+  syncSun();
+  shot(curShot);
+  document.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.map === id)));
+  $('mapname').textContent = (document.querySelector(`[data-map="${id}"]`) as HTMLElement).textContent!;
 }
 
 // ---------------------------------------------------------------- comparação
@@ -161,15 +265,20 @@ bind('fog', applyFog);
 $('lite').addEventListener('change', () => { lite = ($('lite') as HTMLInputElement).checked; buildAfter(); syncSun(); });
 document.querySelectorAll<HTMLButtonElement>('[data-shot]').forEach((b) => { b.onclick = () => shot(b.dataset.shot!); });
 document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode as typeof mode); });
-$('reset').onclick = () => {
-  const def = DEF;
-  Object.assign(look, def);
-  ($('elev') as HTMLInputElement).value = String(def.sunElev);
-  ($('az') as HTMLInputElement).value = String(def.sunAz);
-  ($('exp') as HTMLInputElement).value = String(def.exposure);
+function syncInputs() {
+  ($('elev') as HTMLInputElement).value = String(look.sunElev);
+  ($('az') as HTMLInputElement).value = String(look.sunAz);
+  ($('exp') as HTMLInputElement).value = String(look.exposure);
   ($('fog') as HTMLInputElement).value = '260';
-  applyFog(); syncSun();
-};
+  for (const i of ['elev', 'az', 'exp', 'fog']) $(i).dispatchEvent(new Event('input'));
+}
+$('reset').onclick = () => { Object.assign(look, DEF); syncInputs(); applyFog(); syncSun(); };
+document.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
+  b.onclick = () => {
+    $('loading').hidden = false;
+    setTimeout(() => { loadMap(b.dataset.map as MapId); $('loading').hidden = true; }, 30);
+  };
+});
 
 // ---------------------------------------------------------------- loop
 function resize() {
@@ -205,10 +314,8 @@ function frame() {
   if (now - t0 > 1000) { $('fps').textContent = `${Math.round((frames * 1000) / (now - t0))} fps`; frames = 0; t0 = now; }
 }
 
-buildAfter();
-syncSun();
 resize();
-shot('a');
 setMode('split');
+loadMap('sahel');
 $('loading').hidden = true;
 frame();

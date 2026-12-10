@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { MapData } from '../../shared/map';
 import { type Finish, buildSky, finishMaterial } from './look';
 import { addMapDecor } from './mapDecor';
-import { Rich, duneGround, paintFacets, richCrate, sahelWall } from './mapRich';
+import { Rich } from './mapRich';
+import { richBox, richTerrain } from './mapThemes';
 import { textures } from './textures';
 
 const col = new THREE.Color();
@@ -73,11 +74,8 @@ export function buildMapMesh(map: MapData, opts: { lite?: boolean } = {}): THREE
   let seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
-  let zi = 0;
   for (const b of map.boxes) {
     if (!b.vis || b.door !== undefined || b.glass !== undefined) continue;
-    // blocos sobrepostos com o mesmo topo brigavam no z-buffer (telhado manchado): desloca o topo em mm
-    const lift = (zi++ % 7) * 0.006;
     const w = b.max.x - b.min.x, h = b.max.y - b.min.y, d = b.max.z - b.min.z;
     // faces longas subdivididas (evita artefatos de precisão perto do near plane em GPUs móveis)
     const g = new THREE.BoxGeometry(w, h, d, Math.max(1, Math.ceil(w / 6)), Math.max(1, Math.ceil(h / 6)), Math.max(1, Math.ceil(d / 6))).toNonIndexed();
@@ -215,14 +213,22 @@ function addSiteDecals(map: MapData, group: THREE.Group) {
 
 }
 
-const MAT_FINISH: Partial<Record<string, Finish>> = { metal: 'satin', tile: 'satin', glass: 'satin' };
-
 /** Visual estilizado: geometria chanfrada e em camadas, materiais por acabamento, dunas e céu com halo. */
 function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
   const group = new THREE.Group();
   const th = map.theme;
   const buckets = new Map<Finish, THREE.BufferGeometry[]>();
   const sink = (g: THREE.BufferGeometry, f: Finish = 'matte') => { let l = buckets.get(f); if (!l) buckets.set(f, l = []); l.push(g); };
+  // cenário distante (relevo, montanhas, prédios do horizonte): recebe sombra mas não projeta,
+  // senão o sol baixo cobre o mapa inteiro com a sombra das montanhas
+  const far = new Map<Finish, THREE.BufferGeometry[]>();
+  const farSink = (g: THREE.BufferGeometry, f: Finish = 'matte') => { let l = far.get(f); if (!l) far.set(f, l = []); l.push(g); };
+  const bb = map.bounds, _box = new THREE.Box3();
+  const isFar = (g: THREE.BufferGeometry) => {
+    _box.setFromBufferAttribute(g.getAttribute('position') as THREE.BufferAttribute);
+    const out = Math.max(bb.x0 - _box.max.x, _box.min.x - bb.x1, bb.z0 - _box.max.z, _box.min.z - bb.z1);
+    return out > 18 || _box.max.y - _box.min.y > 14;
+  };
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const r = new Rich(sink, rnd);
@@ -233,13 +239,7 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
     if (!b.vis || b.door !== undefined || b.glass !== undefined) continue;
     // blocos sobrepostos com o mesmo topo brigavam no z-buffer (telhado manchado): desloca o topo em mm
     const lift = (zi++ % 7) * 0.006;
-    const w = b.max.x - b.min.x, h = b.max.y - b.min.y, d = b.max.z - b.min.z;
-    if (b.mat === 'wood' && w <= 1.6 && d <= 1.6 && h <= 1.6) { richCrate(r, b); continue; }
-    const tall = h > 4 && b.min.y === 0;
-    r.cbox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y + lift, b.max.z, b.color, {
-      c: tall ? 0.12 : Math.min(0.07, h * 0.2), f: MAT_FINISH[b.mat] ?? 'matte', jitter: 0.035, ao: h > 1.2 ? 2.2 : 0,
-    });
-    if (tall && map.id === 'sahel') sahelWall(r, b, th, walkable);
+    richBox(r, b, map, walkable, lift);
   }
   // chão por zona: ladrilho em xadrez, laje de pedra, tábuas ou areia
   map.floors.forEach((f, i) => {
@@ -273,8 +273,8 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
   });
   // decoração temática (palmeiras, horizonte, bandeirolas)
   const decor: THREE.BufferGeometry[] = [];
-  addMapDecor(map, decor);
-  for (const g of decor) sink(g, 'foliage');
+  addMapDecor(map, decor, true);
+  for (const g of decor) (isFar(g) ? farSink : sink)(g, 'foliage');
   // escadas de mão
   for (const l of map.ladders) {
     const along = l.n.x !== 0 ? 'z' : 'x';
@@ -290,8 +290,17 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
     piece(c1 - 0.13, c1 - 0.05, 0, top, 0.08, 0x6a6f73);
     for (let y = 0.3; y < top - 0.2; y += 0.35) piece(c0 + 0.1, c1 - 0.1, y, y + 0.05, 0.06, 0x80868a);
   }
-  duneGround(map, th.ground, r);
+  richTerrain(map, new Rich(farSink, rnd));
 
+  for (const [f, list] of far) {
+    const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
+    for (const g of list) g.dispose();
+    const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
+    mesh.name = 'map-far-' + f;
+    mesh.matrixAutoUpdate = false;
+    mesh.userData.noCast = true;
+    group.add(mesh);
+  }
   for (const [f, list] of buckets) {
     const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
     for (const g of list) g.dispose();
