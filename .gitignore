@@ -10,3 +10,4 @@ __pycache__/
 
 # contas (armazenamento local do servidor)
 data/
+dist-lookdev

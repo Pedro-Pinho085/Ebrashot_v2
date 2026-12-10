@@ -35,6 +35,11 @@ const SAHEL: MapSpec = {
     skyTop: 0x5d9ad6, skyBottom: 0xf2d9b0, fog: 0xead7b4, ground: 0xc9a56c, hills: 0xc79a62,
     hemiSky: 0xfff3dd, hemiGround: 0x8a6c48, hemiIntensity: 1.55, sun: 0xfff0d2, sunIntensity: 2.1,
     cornice: 0xe8d6b0, windows: [0x3b2c20, 0x2f4a5a], sill: 0xd9c49c, windowRate: 0.55,
+    look: {
+      exposure: 1.0, sun: 0xffc690, sunIntensity: 3.0, sunElev: 36, sunAz: 218,
+      fillSky: 0x9dbcf0, fillGround: 0xd29a66, fillIntensity: 1.55, envIntensity: 0.85,
+      skyTop: 0x3c78c8, skyHorizon: 0xf4d3a2, haze: 0xe8c79a, shadow: 0.8,
+    },
   },
   signs: [
     { letter: 'A', x: 45.9, y: 2.5, z: 34, size: 2.4, rotY: -Math.PI / 2 },

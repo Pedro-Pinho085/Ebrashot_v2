@@ -44,6 +44,24 @@ export interface MapTheme {
   sill: number;
   /** probabilidade de janela por trecho de parede (0 = sem janelas) */
   windowRate: number;
+  /** Visual estilizado (low poly detalhado, PBR, tone mapping). Sem isto o mapa usa o visual antigo. */
+  look?: MapLook;
+}
+
+/** Luz e atmosfera do visual estilizado: sol quente, preenchimento frio, névoa na cor do horizonte. */
+export interface MapLook {
+  exposure: number;
+  sun: number; sunIntensity: number;
+  /** elevação e azimute do sol em graus */
+  sunElev: number; sunAz: number;
+  /** luz ambiente: céu (sombra fria) e chão (rebatida quente) */
+  fillSky: number; fillGround: number; fillIntensity: number;
+  /** reflexo do céu nos materiais */
+  envIntensity: number;
+  skyTop: number; skyHorizon: number;
+  /** cor da névoa (= horizonte visto de perto) */
+  haze: number;
+  shadow: number;
 }
 
 export interface SignDecal { letter: 'A' | 'B'; x: number; y: number; z: number; size: number; rotY: number }

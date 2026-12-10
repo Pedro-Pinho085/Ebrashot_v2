@@ -18,6 +18,7 @@ import { calloutAt } from '../shared/callouts';
 import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
+import { aimSun, applyLook } from './render/look';
 import { buildDynamicMeshes, buildMapMesh } from './render/mapMesh';
 import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
@@ -259,20 +260,29 @@ export class Game {
     this.camera.rotation.order = 'YXZ';
     const th = this.map.theme;
     this.scene.fog = new THREE.Fog(th.fog, 80, 260);
-    this.scene.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
-    const sun = new THREE.DirectionalLight(th.sun, th.sunIntensity);
-    sun.position.set(60, 120, 37.5);
+    // visual estilizado (por mapa): tone mapping, sol quente baixo, preenchimento frio, reflexo do céu
+    const lite = g.gEffects === 'low';
+    let sun: THREE.DirectionalLight;
+    if (th.look) {
+      sun = applyLook(this.renderer, this.scene, th, lite).sun;
+      aimSun(sun, th.look, new THREE.Vector3(0, 0, 0));
+    } else {
+      this.scene.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
+      sun = new THREE.DirectionalLight(th.sun, th.sunIntensity);
+      sun.position.set(60, 120, 37.5);
+    }
     // sombra cobre o mapa inteiro (bounds ±48 x ±58) com folga
     const sc = sun.shadow.camera;
     sc.left = -82; sc.right = 82; sc.top = 82; sc.bottom = -82; sc.near = 20; sc.far = 320;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
-    sun.shadow.intensity = 0.72;
+    if (!th.look) sun.shadow.intensity = 0.72;
     this.sun = sun;
     this.scene.add(sun, sun.target);
-    const mapMesh = buildMapMesh(this.map);
+    const mapMesh = buildMapMesh(this.map, { lite });
     mapMesh.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material instanceof THREE.MeshLambertMaterial) { o.castShadow = true; o.receiveShadow = true; }
+      const m = (o as THREE.Mesh).material;
+      if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial)) { o.castShadow = true; o.receiveShadow = true; }
     });
     this.scene.add(mapMesh);
     this.dyn = buildDynamicMeshes(this.map);

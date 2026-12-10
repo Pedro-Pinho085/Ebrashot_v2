@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Team } from '../shared/constants';
 import { buildMap } from '../shared/maps';
 import type { WeaponId } from '../shared/weapons';
+import { applyLook } from './render/look';
 import { buildMapMesh } from './render/mapMesh';
 import { type CharacterModel, buildCharacter, poseCharacter, setCharacterWeapon } from './render/models';
 import type { Settings } from './settings';
@@ -53,8 +54,15 @@ export class MenuScene {
     const rim = new THREE.DirectionalLight(0xffe2b8, 1.4);
     rim.name = 'rim';
     this.scene.add(rim, rim.target);
-    const map = buildMapMesh(buildMap('sahel'));
-    map.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material instanceof THREE.MeshLambertMaterial) o.receiveShadow = true; });
+    const md = buildMap('sahel');
+    const lite = settings.gEffects === 'low';
+    const map = buildMapMesh(md, { lite });
+    map.traverse((o) => { const m = (o as THREE.Mesh).material; if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial)) o.receiveShadow = true; });
+    if (md.theme.look) {
+      // mesma luz do mapa no jogo (o sol continua posicionado para iluminar bem o personagem)
+      applyLook(this.renderer, this.scene, md.theme, lite, { sun, fill: this.scene.children.find((c) => c instanceof THREE.HemisphereLight) as THREE.HemisphereLight });
+      (this.scene.fog as THREE.Fog).near = 40; (this.scene.fog as THREE.Fog).far = 260;
+    }
     this.scene.add(map);
 
     canvas.addEventListener('pointerdown', this.onDown);

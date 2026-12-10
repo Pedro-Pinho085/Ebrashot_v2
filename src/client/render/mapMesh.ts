@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapData } from '../../shared/map';
+import { type Finish, buildSky, finishMaterial } from './look';
 import { addMapDecor } from './mapDecor';
+import { Rich, duneGround, paintFacets, richCrate, sahelWall } from './mapRich';
 import { textures } from './textures';
 
 const col = new THREE.Color();
@@ -62,16 +64,20 @@ export function buildDynamicMeshes(map: MapData) {
   return { group, doors, glass };
 }
 
-/** Gera a malha estática do mapa: tudo mesclado em poucos draw calls. */
-export function buildMapMesh(map: MapData): THREE.Group {
+/** Gera a malha estática do mapa: tudo mesclado em poucos draw calls. lite = sem PBR (celular/preset baixo). */
+export function buildMapMesh(map: MapData, opts: { lite?: boolean } = {}): THREE.Group {
+  if (map.theme.look) return buildRichMapMesh(map, !!opts.lite);
   const group = new THREE.Group();
   const parts: THREE.BufferGeometry[] = [];
   const th = map.theme;
   let seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
+  let zi = 0;
   for (const b of map.boxes) {
     if (!b.vis || b.door !== undefined || b.glass !== undefined) continue;
+    // blocos sobrepostos com o mesmo topo brigavam no z-buffer (telhado manchado): desloca o topo em mm
+    const lift = (zi++ % 7) * 0.006;
     const w = b.max.x - b.min.x, h = b.max.y - b.min.y, d = b.max.z - b.min.z;
     // faces longas subdivididas (evita artefatos de precisão perto do near plane em GPUs móveis)
     const g = new THREE.BoxGeometry(w, h, d, Math.max(1, Math.ceil(w / 6)), Math.max(1, Math.ceil(h / 6)), Math.max(1, Math.ceil(d / 6))).toNonIndexed();
@@ -165,6 +171,25 @@ export function buildMapMesh(map: MapData): THREE.Group {
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
 
+  addSiteDecals(map, group);
+
+  // céu em gradiente
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(400, 16, 8),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      uniforms: { top: { value: new THREE.Color(th.skyTop) }, bottom: { value: new THREE.Color(th.skyBottom) } },
+      vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
+      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying float h; void main(){ gl_FragColor = vec4(mix(bottom, top, smoothstep(-0.05, 0.45, h)), 1.0);} ',
+    }),
+  );
+  sky.renderOrder = -1;
+  group.add(sky);
+  return group;
+}
+
+/** Letras dos bombsites pintadas no chão e placas de direção nas paredes. */
+function addSiteDecals(map: MapData, group: THREE.Group) {
   // letras dos bombsites
   const T = textures();
   const decal = (tex: THREE.Texture, x: number, y: number, z: number, size: number, rotY: number, floor: boolean) => {
@@ -188,17 +213,95 @@ export function buildMapMesh(map: MapData): THREE.Group {
   // placas nas paredes indicando direção
   for (const sg of map.signs) decal(sg.letter === 'A' ? T.letterA : T.letterB, sg.x, sg.y, sg.z, sg.size, sg.rotY, false);
 
-  // céu em gradiente
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(400, 16, 8),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false,
-      uniforms: { top: { value: new THREE.Color(th.skyTop) }, bottom: { value: new THREE.Color(th.skyBottom) } },
-      vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
-      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying float h; void main(){ gl_FragColor = vec4(mix(bottom, top, smoothstep(-0.05, 0.45, h)), 1.0);} ',
-    }),
-  );
-  sky.renderOrder = -1;
-  group.add(sky);
+}
+
+const MAT_FINISH: Partial<Record<string, Finish>> = { metal: 'satin', tile: 'satin', glass: 'satin' };
+
+/** Visual estilizado: geometria chanfrada e em camadas, materiais por acabamento, dunas e céu com halo. */
+function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
+  const group = new THREE.Group();
+  const th = map.theme;
+  const buckets = new Map<Finish, THREE.BufferGeometry[]>();
+  const sink = (g: THREE.BufferGeometry, f: Finish = 'matte') => { let l = buckets.get(f); if (!l) buckets.set(f, l = []); l.push(g); };
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const r = new Rich(sink, rnd);
+  const walkable = (x: number, z: number) => map.walkable.some((w) => x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1);
+
+  let zi = 0;
+  for (const b of map.boxes) {
+    if (!b.vis || b.door !== undefined || b.glass !== undefined) continue;
+    // blocos sobrepostos com o mesmo topo brigavam no z-buffer (telhado manchado): desloca o topo em mm
+    const lift = (zi++ % 7) * 0.006;
+    const w = b.max.x - b.min.x, h = b.max.y - b.min.y, d = b.max.z - b.min.z;
+    if (b.mat === 'wood' && w <= 1.6 && d <= 1.6 && h <= 1.6) { richCrate(r, b); continue; }
+    const tall = h > 4 && b.min.y === 0;
+    r.cbox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y + lift, b.max.z, b.color, {
+      c: tall ? 0.12 : Math.min(0.07, h * 0.2), f: MAT_FINISH[b.mat] ?? 'matte', jitter: 0.035, ao: h > 1.2 ? 2.2 : 0,
+    });
+    if (tall && map.id === 'sahel') sahelWall(r, b, th, walkable);
+  }
+  // chão por zona: ladrilho em xadrez, laje de pedra, tábuas ou areia
+  map.floors.forEach((f, i) => {
+    const w = f.rect.x1 - f.rect.x0, d = f.rect.z1 - f.rect.z0;
+    const cell = f.mat === 'tile' ? 1 : f.mat === 'stone' ? 1.5 : f.mat === 'wood' ? 0.45 : 3;
+    const nx = Math.max(1, Math.round(w / cell)), nz = Math.max(1, Math.round(d / cell));
+    const planksX = f.mat === 'wood' && w >= d;
+    const g = new THREE.PlaneGeometry(w, d, f.mat === 'wood' ? (planksX ? Math.ceil(w / 3) : nx) : nx, f.mat === 'wood' ? (planksX ? nz : Math.ceil(d / 3)) : nz).toNonIndexed();
+    g.deleteAttribute('uv');
+    g.rotateX(-Math.PI / 2);
+    g.translate((f.rect.x0 + f.rect.x1) / 2, 0.002 * i, (f.rect.z0 + f.rect.z1) / 2);
+    const pos = g.getAttribute('position');
+    const c = new Float32Array(pos.count * 3);
+    col.setHex(f.color);
+    const k0 = f.dark ? 0.62 : 1;
+    for (let k = 0; k < pos.count; k += 6) {
+      const qx = Math.floor((pos.getX(k) - f.rect.x0) / cell + 0.001), qz = Math.floor((pos.getZ(k) - f.rect.z0) / cell + 0.001);
+      let v = k0;
+      if (f.mat === 'tile') v *= (qx + qz) % 2 ? 0.93 : 1.03;
+      else if (f.mat === 'stone') v *= 0.9 + rnd() * 0.14;
+      else if (f.mat === 'wood') v *= 0.86 + rnd() * 0.2;
+      else v *= 0.96 + rnd() * 0.06;
+      for (let j = k; j < k + 6 && j < pos.count; j++) {
+        const t = v * (j < k + 3 ? 1 : 0.985);
+        c[j * 3] = col.r * t; c[j * 3 + 1] = col.g * t; c[j * 3 + 2] = col.b * t;
+      }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    g.computeVertexNormals();
+    sink(g, f.mat === 'tile' ? 'satin' : 'matte');
+  });
+  // decoração temática (palmeiras, horizonte, bandeirolas)
+  const decor: THREE.BufferGeometry[] = [];
+  addMapDecor(map, decor);
+  for (const g of decor) sink(g, 'foliage');
+  // escadas de mão
+  for (const l of map.ladders) {
+    const along = l.n.x !== 0 ? 'z' : 'x';
+    const c0 = along === 'x' ? l.min.x : l.min.z, c1 = along === 'x' ? l.max.x : l.max.z;
+    const wall = l.n.x > 0 ? l.min.x : l.n.x < 0 ? l.max.x : l.n.z > 0 ? l.min.z : l.max.z;
+    const off = wall + (l.n.x || l.n.z) * 0.08;
+    const top = l.max.y - 0.7 + 0.9;
+    const piece = (a0: number, a1: number, y0: number, y1: number, t: number, color: number) => {
+      if (along === 'x') r.cbox(a0, y0, off - t / 2, a1, y1, off + t / 2, color, { c: 0.012, f: 'metal' });
+      else r.cbox(off - t / 2, y0, a0, off + t / 2, y1, a1, color, { c: 0.012, f: 'metal' });
+    };
+    piece(c0 + 0.05, c0 + 0.13, 0, top, 0.08, 0x6a6f73);
+    piece(c1 - 0.13, c1 - 0.05, 0, top, 0.08, 0x6a6f73);
+    for (let y = 0.3; y < top - 0.2; y += 0.35) piece(c0 + 0.1, c1 - 0.1, y, y + 0.05, 0.06, 0x80868a);
+  }
+  duneGround(map, th.ground, r);
+
+  for (const [f, list] of buckets) {
+    const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
+    for (const g of list) g.dispose();
+    const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
+    mesh.name = 'map-' + f;
+    mesh.matrixAutoUpdate = false;
+    if (f === 'emit') mesh.userData.noShadow = true;
+    group.add(mesh);
+  }
+  addSiteDecals(map, group);
+  group.add(buildSky(th.look!));
   return group;
 }

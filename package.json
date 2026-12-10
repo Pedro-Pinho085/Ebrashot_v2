@@ -12,7 +12,8 @@
     "sim": "tsx scripts/simulate.ts",
     "test:mp": "tsx scripts/mp-test.ts",
     "check:maps": "tsx scripts/check-maps.ts",
-    "test:accounts": "tsx scripts/test-accounts.ts"
+    "test:accounts": "tsx scripts/test-accounts.ts",
+    "lookdev": "node scripts/build-lookdev.mjs"
   },
   "dependencies": {
     "pg": "8.13.1",
