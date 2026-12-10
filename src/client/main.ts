@@ -8,6 +8,7 @@ import { type Action, BIND_GROUPS, keyLabel, resolveBinds } from './input/binds'
 import { MenuScene } from './menuScene';
 import { buySkin, equipSkin, loadWallet } from './skinStore';
 import * as Acc from './account';
+import { canLockKeys, enterGameFullscreen, exitGameFullscreen, guardUnload } from './keyGuard';
 import { tierColor } from '../shared/ranks';
 import { SKINS, SKIN_TIERS, skinById } from '../shared/skins';
 import {
@@ -388,6 +389,10 @@ menu.innerHTML = `
       ${row('Dificuldade dos bots', `<select data-k="difficulty">${DIFF}</select>`)}
       ${row('Jogadores por time (com bots)', range('botsPerTeam', 1, 5, 1))}
       ${row('Rounds da partida', `<select data-k="maxRounds">${ROUNDS}</select>`)}
+      ${row('Tela cheia na partida (PC)', check('pcFullscreen'))}
+      <p class="muted sg-note">${canLockKeys()
+        ? 'Em tela cheia, Ctrl+W, Ctrl+R e Ctrl+número não fecham nem trocam a aba enquanto você agacha andando. Segure Esc para sair da tela cheia.'
+        : 'Seu navegador não deixa o jogo travar Ctrl+W, nem em tela cheia (só Chrome, Edge e Opera deixam). Se apertar sem querer, ele pergunta antes de fechar a aba. Agachar com C em vez de Ctrl evita o problema.'}</p>
     </div>
     <div class="sgroup"><h3>Mouse e mira</h3>
       ${row('Sensibilidade do mouse', range('sens', 0.2, 8, 0.05))}
@@ -787,7 +792,11 @@ function openSettingsInGame(done: () => void) {
 
 // ----------------------------------------------------------- partida
 async function enterFullscreen() {
-  if (!(isTouch() || settings.forceMobile)) return;
+  if (!(isTouch() || settings.forceMobile)) {
+    // PC: tela cheia trava Ctrl+W/Ctrl+R/Ctrl+número (Chrome/Edge); sem ela, fica só o aviso ao fechar
+    if (settings.pcFullscreen) await enterGameFullscreen();
+    return;
+  }
   try {
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' } as FullscreenOptions);
     await (screen.orientation as any)?.lock?.('landscape');
@@ -840,12 +849,16 @@ async function launch(conn: Connection) {
     settings, conn, audio,
     onExit: (reason) => {
       game = null; settingsDone = null; menu.classList.remove('ingame');
+      if (!(isTouch() || settings.forceMobile)) void exitGameFullscreen();
       show('scr-main');
       if (reason) alert(reason);
     },
     onOpenSettings: openSettingsInGame,
   });
 }
+
+// fechar ou recarregar a aba no meio da partida pede confirmação (fora da tela cheia é a única proteção contra Ctrl+W)
+guardUnload(() => game !== null);
 
 // ----------------------------------------------------------- multiplayer & squad
 const mpName = document.getElementById('mp-name') as HTMLInputElement;

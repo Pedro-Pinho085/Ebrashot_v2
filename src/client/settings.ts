@@ -29,6 +29,8 @@ export interface Settings extends GfxCore {
   gyroSens: number;
   gyroInvert: boolean;
   forceMobile: boolean;
+  /** PC: tela cheia ao entrar na partida (com Keyboard Lock, impede Ctrl+W de fechar a aba) */
+  pcFullscreen: boolean;
   difficulty: number;
   botsPerTeam: number;
   maxRounds: number;
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroSens: 1.0,
   gyroInvert: false,
   forceMobile: false,
+  pcFullscreen: true,
   difficulty: 1,
   botsPerTeam: 5,
   maxRounds: 24,

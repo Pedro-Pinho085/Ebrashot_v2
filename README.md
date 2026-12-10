@@ -126,6 +126,8 @@ A navegação dos bots é gerada automaticamente a partir da geometria de cada m
 
 **PC:** clique para travar o mouse. WASD move, Espaço pula, Ctrl ou C agacha, Shift anda em silêncio, 1 a 5 ou a roda do mouse trocam de arma (o 4 alterna entre as granadas), Q volta para a última arma, R recarrega, G dropa a arma, E planta, desarma, pega arma, abre porta ou pega refém, B abre a loja, F inspeciona, Tab mostra o placar e Esc abre o menu. Botão direito: luneta da AWP, silenciador, rajada, ataque pesado da faca ou granada curta. Chat, rádio, votos, compra rápida e voo livre estão em [Recursos de partida](#recursos-de-partida). Todas as teclas podem ser trocadas em Configurações → Teclas.
 
+No PC a partida abre em tela cheia (dá para desligar em Configurações → Jogo). No Chrome, Edge e Opera a tela cheia trava os atalhos do navegador, então Ctrl+W, Ctrl+R e Ctrl+número não fecham, recarregam nem trocam a aba quando você agacha andando. Segure Esc para sair da tela cheia. Em qualquer navegador, fechar ou recarregar a aba no meio da partida pede confirmação.
+
 **Mobile (estilo Standoff 2):**
 
 - O joystick esquerdo é dinâmico. A zona interna anda em silêncio e a borda corre.
@@ -172,6 +174,7 @@ server/       WebSocket (ws): squads com código, salas públicas, espectadores,
 - Não há recuperação de senha (não há e-mail na conta) nem troca de nome.
 - Os reféns não levam dano, e com os bots atuais o Resgate favorece o lado TR.
 - Portas, vidro e escadas só existem em Sahel, Porto e Vila. Granadas não quebram vidro.
+- Firefox e Safari não deixam a página travar Ctrl+W, nem em tela cheia: lá a única proteção é o aviso antes de fechar a aba. Agachar com C em vez de Ctrl evita o problema.
 - A demo grava o que o seu cliente recebeu: online, é o seu ponto de vista (o servidor só manda o que cada jogador pode saber), não a partida inteira.
 - Fogo amigo continua desligado em todos os modos (os bots não checam se há aliado na linha de tiro).
 - Enquanto o jogador está desconectado, o bot que assume o personagem também compra com o dinheiro dele.

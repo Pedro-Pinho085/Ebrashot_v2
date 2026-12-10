@@ -27,6 +27,7 @@ import { ViewModel } from './render/viewmodel';
 import { type Settings, saveSettings } from './settings';
 import { type SkinWallet, loadWallet, payMatch } from './skinStore';
 import { account, applyMatchResult, claimOffline } from './account';
+import { enterGameFullscreen } from './keyGuard';
 import { matchPoints } from '../shared/skins';
 
 interface BufEntry { tick: number; players: Map<number, PlayerNet>; gr: Map<number, GrenadeNet> }
@@ -346,7 +347,10 @@ export class Game {
   };
 
   private relock() {
-    if (!this.mobile && !document.pointerLockElement) lockPointer(this.renderer.domElement);
+    if (this.mobile) return;
+    // voltar do menu (Esc tira da tela cheia): o clique para jogar devolve a tela cheia e a trava do Ctrl+W
+    if (this.opts.settings.pcFullscreen && !document.fullscreenElement) void enterGameFullscreen();
+    if (!document.pointerLockElement) lockPointer(this.renderer.domElement);
   }
 
   private resize() {
