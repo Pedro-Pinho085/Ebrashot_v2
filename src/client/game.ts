@@ -18,14 +18,14 @@ import { calloutAt } from '../shared/callouts';
 import { Input, isTouch, lockPointer } from './input/input';
 import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
-import { aimSun, applyLook } from './render/look';
-import { buildDynamicMeshes, buildMapMesh } from './render/mapMesh';
+import { buildDynamicMeshes } from './render/mapMesh';
+import { DynRes, PerfMonitor } from './render/perf';
+import { type WorldScene, applyWorldGraphics, buildWorldScene, disposeTree, rebuildEnv } from './render/worldScene';
 import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
-import { textures } from './render/textures';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
-import { type Settings, saveSettings } from './settings';
+import { type Settings, applyGfxPreset, saveSettings } from './settings';
 import { type SkinWallet, loadWallet, payMatch } from './skinStore';
 import { account, applyMatchResult, claimOffline } from './account';
 import { enterGameFullscreen } from './keyGuard';
@@ -90,8 +90,15 @@ export class Game {
   private fpsT = 0;
   private dpr = 1;
   private dprMax = 1;
-  private frameAvg = 16;
-  private dprT = 0;
+  private perf!: PerfMonitor;
+  private dyn2!: DynRes;
+  private world3d!: WorldScene;
+  private lite = false;
+  private ctxLost = false;
+  /** já houve perda de contexto: os ouvintes de dispose do three apontam para o contexto antigo */
+  private ctxWasLost = false;
+  /** recalibração da predefinição automática: quadros lentos / total, depois do aquecimento */
+  private calib = { t: 0, slow: 0, n: 0, done: false };
   private pauseEl: HTMLElement | null = null;
   private pauseAt = 0;
   private clickEl: HTMLElement;
@@ -165,39 +172,9 @@ export class Game {
     this.computeDpr();
     const nd = g.gDynRes ? Math.min(this.dpr, this.dprMax) : this.dprMax;
     if (Math.abs(nd - this.dpr) > 0.01 || this.renderer.getPixelRatio() !== nd) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
-    // sombras
-    const on = g.gShadows !== 'off';
-    const type = g.gShadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    const sm = this.renderer.shadowMap;
-    const recompile = sm.enabled !== on || (on && sm.type !== type);
-    sm.enabled = on; sm.type = type;
-    this.sun.castShadow = on;
-    const q = g.gShadows;
-    if (q !== 'off') {
-      const size = { low: 1024, medium: 2048, high: 4096 }[q];
-      if (this.sun.shadow.mapSize.x !== size) {
-        this.sun.shadow.mapSize.set(size, size);
-        this.sun.shadow.map?.dispose();
-        (this.sun.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
-      }
-    }
-    if (recompile) {
-      const mark = (o: THREE.Object3D) => {
-        const m = (o as THREE.Mesh).material;
-        if (m) (Array.isArray(m) ? m : [m]).forEach((x) => { x.needsUpdate = true; });
-      };
-      this.scene.traverse(mark);
-    }
-    // distância de visão (neblina)
-    const fog = this.scene.fog as THREE.Fog;
-    const [near, far] = { low: [55, 190], medium: [80, 260], high: [140, 420] }[g.gViewDist];
-    fog.near = near; fog.far = far;
-    // filtragem de textura
-    const maxA = this.renderer.capabilities.getMaxAnisotropy();
-    for (const t of Object.values(textures())) {
-      const a = Math.max(1, Math.min(maxA, g.gAniso));
-      if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; }
-    }
+    // sombras, névoa, filtragem, detalhe e AO das superfícies
+    applyWorldGraphics(this.renderer, this.scene, this.sun, g);
+    this.perf.setVisible(g.perfHud, document.body);
     // efeitos
     this.effects.lightsOn = g.gDynLights;
     if (!g.gDynLights && this.effects.light) this.effects.light.intensity = 0;
@@ -258,36 +235,16 @@ export class Game {
     this.renderer.autoClear = false;
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, 1, 0.1, 520);
     this.camera.rotation.order = 'YXZ';
-    const th = this.map.theme;
-    this.scene.fog = new THREE.Fog(th.fog, 80, 260);
-    // visual estilizado (por mapa): tone mapping, sol quente baixo, preenchimento frio, reflexo do céu
     const lite = g.gEffects === 'low';
-    let sun: THREE.DirectionalLight;
-    if (th.look) {
-      const rig = applyLook(this.renderer, this.scene, th, lite);
-      sun = rig.sun;
-      aimSun(sun, th.look, new THREE.Vector3(0, 0, 0));
-      this.vm.setLook(th.look, rig.env);
-    } else {
-      this.vm.setLook(undefined, null);
-      this.scene.add(new THREE.HemisphereLight(th.hemiSky, th.hemiGround, th.hemiIntensity));
-      sun = new THREE.DirectionalLight(th.sun, th.sunIntensity);
-      sun.position.set(60, 120, 37.5);
-    }
-    // sombra cobre o mapa inteiro (bounds ±48 x ±58) com folga
-    const sc = sun.shadow.camera;
-    sc.left = -82; sc.right = 82; sc.top = 82; sc.bottom = -82; sc.near = 20; sc.far = 320;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    if (!th.look) sun.shadow.intensity = 0.72;
-    this.sun = sun;
-    this.scene.add(sun, sun.target);
-    const mapMesh = buildMapMesh(this.map, { lite });
-    mapMesh.traverse((o) => {
-      const m = (o as THREE.Mesh).material;
-      if ((o as THREE.Mesh).isMesh && !o.userData.noShadow && (m instanceof THREE.MeshLambertMaterial || m instanceof THREE.MeshStandardMaterial)) { o.castShadow = !o.userData.noCast; o.receiveShadow = true; }
-    });
-    this.scene.add(mapMesh);
+    this.lite = lite;
+    this.world3d = buildWorldScene(this.renderer, this.scene, this.map, lite);
+    this.world3d.ao.done.catch((e) => console.warn(e));
+    this.vm.setLook(this.map.theme.look, this.world3d.env);
+    this.sun = this.world3d.sun;
+    this.perf = new PerfMonitor(this.renderer);
+    this.dyn2 = new DynRes(this.mobile ? 1000 / 30 : 1000 / 60);
+    canvas.addEventListener('webglcontextlost', this.onCtxLost);
+    canvas.addEventListener('webglcontextrestored', this.onCtxRestored);
     this.dyn = buildDynamicMeshes(this.map);
     this.scene.add(this.dyn.group);
     const lvl = ({ low: 0, medium: 1, high: 2 } as const)[g.gEffects];
@@ -445,6 +402,7 @@ export class Game {
     }
     const dtRaw = (now - this.last) / 1000;
     this.last = now;
+    this.perf.begin(dtRaw * 1000);
     const dt = Math.min(0.1, Math.max(0, dtRaw));
     this.acc += dt;
     let n = 0;
@@ -1417,25 +1375,72 @@ export class Game {
 
   // ---------------------------------------------------------------- render
   private render() {
+    if (this.ctxLost) return;
     const r = this.renderer;
+    this.perf.gpuBegin();
     r.clear();
     r.render(this.scene, this.camera);
     if (this.vmVisible) {
       r.clearDepth();
       r.render(this.vm.scene, this.vm.camera);
     }
+    this.perf.gpuEnd();
   }
 
+  // perda de contexto da GPU (driver reiniciou, aba em segundo plano no celular, muitas abas com WebGL):
+  // a partida segue rodando; o desenho pausa e volta quando o navegador devolve o contexto
+  private onCtxLost = (e: Event) => {
+    e.preventDefault(); // sem isto o navegador não tenta restaurar
+    this.ctxLost = true;
+    this.ctxWasLost = true;
+    this.hud.toast('Gráficos reiniciando (a GPU perdeu o contexto)...');
+  };
+
+  private onCtxRestored = () => {
+    // o three recria buffers, texturas e shaders sozinho; o que foi desenhado na GPU (reflexo do céu) precisa ser refeito
+    rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.world3d);
+    this.vm.setLook(this.map.theme.look, this.world3d.env);
+    this.perf.abandon();
+    this.perf = new PerfMonitor(this.renderer);
+    this.applyGraphics();
+    this.renderer.compile(this.scene, this.camera);
+    this.ctxLost = false;
+    this.hud.toast('Gráficos restaurados');
+  };
+
   private adaptQuality(dtRaw: number) {
+    const ms = dtRaw * 1000;
+    this.perf.end();
+    this.recalibrate(ms);
     if (!this.settings.gDynRes) return;
-    this.frameAvg = this.frameAvg * 0.95 + dtRaw * 1000 * 0.05;
-    this.dprT += dtRaw;
-    if (this.dprT < 1.5) return;
-    this.dprT = 0;
-    let nd = this.dpr;
-    if (this.frameAvg > 19) nd = Math.max(0.5, this.dpr - 0.15);
-    else if (this.frameAvg < 13.5) nd = Math.min(this.dprMax, this.dpr + 0.1);
-    if (Math.abs(nd - this.dpr) > 0.01) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
+    // com limite de FPS o alvo é o próprio limite (senão 30 FPS travados derrubariam a resolução)
+    const cap = this.settings.gFpsCap;
+    this.dyn2.targetMs = Math.max(this.mobile ? 1000 / 30 : 1000 / 60, cap > 0 ? 1000 / cap : 0);
+    const nd = this.dyn2.update(ms, this.perf.gpuMs, this.dpr, this.dprMax, Math.min(0.5, this.dprMax));
+    if (nd !== null && Math.abs(nd - this.dpr) > 0.01) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
+  }
+
+  /**
+   * Predefinição detectada automaticamente: depois de ~40 s de partida, se mais de 25% dos quadros
+   * passaram 1,5x do alvo, desce um degrau para a próxima partida (sem recompilar nada agora).
+   */
+  private recalibrate(ms: number) {
+    const c = this.calib, g = this.settings;
+    if (c.done || !g.gAuto || g.gPreset === 'custom' || !(ms > 0 && ms < 250)) return;
+    c.t += ms / 1000;
+    if (c.t < 8) return; // aquecimento: compilação de shaders, sombra inicial
+    c.n++;
+    if (ms > this.dyn2.targetMs * 1.5) c.slow++;
+    if (c.t < 48) return;
+    c.done = true;
+    const order = ['low', 'medium', 'high', 'ultra'] as const;
+    const i = order.indexOf(g.gPreset as typeof order[number]);
+    if (c.slow / Math.max(1, c.n) > 0.25 && i > 0) {
+      applyGfxPreset(g, order[i - 1]);
+      this.hud.toast(`Desempenho baixo detectado: gráficos em "${({ low: 'Baixa', medium: 'Média', high: 'Alta', ultra: 'Muito alta' })[order[i - 1]]}" a partir da próxima partida`);
+    }
+    g.gAuto = false; // calibrado: não mexe mais
+    saveSettings(g);
   }
 
   exit(reason?: string) {
@@ -1450,8 +1455,21 @@ export class Game {
     this.audio.stopAmbience();
     this.audio.los = null;
     this.conn.close();
+    this.world3d.ao.cancel();
+    const cv = this.renderer.domElement;
+    cv.removeEventListener('webglcontextlost', this.onCtxLost);
+    cv.removeEventListener('webglcontextrestored', this.onCtxRestored);
+    this.perf.dispose();
+    // libera a GPU já (sem esperar o coletor de lixo): várias partidas seguidas estouravam o limite de contextos WebGL
+    // depois de uma perda de contexto o forceContextLoss já libera tudo (dispose apagaria objetos do contexto antigo)
+    if (!this.ctxWasLost) {
+      disposeTree(this.scene);
+      disposeTree(this.vm.scene);
+      this.world3d.env?.dispose();
+    }
     this.renderer.dispose();
-    this.renderer.domElement.remove();
+    this.renderer.forceContextLoss();
+    cv.remove();
     document.getElementById('hud')!.innerHTML = '';
     this.opts.onExit(reason);
   }

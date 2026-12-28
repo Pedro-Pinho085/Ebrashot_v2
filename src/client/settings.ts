@@ -3,10 +3,13 @@ import type { WeaponId } from '../shared/weapons';
 import { type MapId, isMapId } from '../shared/maps';
 import { type ModeId, isModeId } from '../shared/modes';
 import { type CrosshairCfg, DEFAULT_CROSSHAIR, sanitizeCrosshair } from './crosshair';
+import { gpuTier, presetForTier } from './gpuTier';
 
 export type GfxPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
 export type Level3 = 'low' | 'medium' | 'high';
 export type ShadowQ = 'off' | 'low' | 'medium' | 'high';
+/** detalhe de superfície: off = cor lisa; basic = variação de cor e rugosidade; full = + relevo */
+export type DetailQ = 'off' | 'basic' | 'full';
 
 /** Opções gráficas que a predefinição global controla. */
 export interface GfxCore {
@@ -17,6 +20,8 @@ export interface GfxCore {
   gDynLights: boolean; // luz do disparo e das explosões
   gViewDist: Level3; // neblina / distância de visão
   gAniso: number; // filtragem anisotrópica
+  gDetail: DetailQ; // detalhe procedural nas superfícies do mapa
+  gAO: boolean; // oclusão ambiente pré-calculada (cantos e frestas mais escuros)
 }
 
 export interface Settings extends GfxCore {
@@ -38,6 +43,10 @@ export interface Settings extends GfxCore {
   mode: ModeId;
   mapId: MapId;
   showFps: boolean;
+  /** painel de desempenho: tempo de quadro, GPU, draw calls, memória */
+  perfHud: boolean;
+  /** a predefinição veio da detecção automática (pode ser recalibrada após a 1ª partida) */
+  gAuto: boolean;
   xh: CrosshairCfg;
   invertY: boolean;
   // áudio (volume = master)
@@ -70,10 +79,10 @@ export interface Settings extends GfxCore {
 }
 
 export const GFX_PRESETS: Record<Exclude<GfxPreset, 'custom'>, GfxCore> = {
-  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1 },
-  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4 },
-  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8 },
-  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16 },
+  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1, gDetail: 'off', gAO: true },
+  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4, gDetail: 'basic', gAO: true },
+  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8, gDetail: 'full', gAO: true },
+  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16, gDetail: 'full', gAO: true },
 };
 export const GFX_CORE_KEYS = Object.keys(GFX_PRESETS.low) as (keyof GfxCore)[];
 
@@ -82,7 +91,8 @@ const KEY = 'ebrashot.settings.v1';
 export const isTouchDevice = () =>
   typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0) && matchMedia('(pointer: coarse)').matches;
 
-const defaultPreset = (): Exclude<GfxPreset, 'custom'> => (isTouchDevice() ? 'medium' : 'high');
+/** Predefinição inicial: pela GPU (ver gpuTier), com o tipo de aparelho como desempate. */
+const defaultPreset = (): Exclude<GfxPreset, 'custom'> => presetForTier(gpuTier(), isTouchDevice());
 
 export const DEFAULT_SETTINGS: Settings = {
   name: 'Jogador',
@@ -101,6 +111,8 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: 'competitive',
   mapId: 'sahel',
   showFps: true,
+  perfHud: false,
+  gAuto: true,
   xh: { ...DEFAULT_CROSSHAIR },
   invertY: false,
   volSfx: 1,
@@ -149,6 +161,9 @@ export function loadSettings(): Settings {
         applyGfxPreset(s, o.quality === 'low' ? 'low' : o.quality === 'high' ? 'ultra' : defaultPreset());
         s.gDynRes = o.quality === 'auto';
       }
+      // migração: opções gráficas novas seguem a predefinição salva (não a padrão desta máquina)
+      if (s.gPreset !== 'custom') for (const k of GFX_CORE_KEYS) if (o[k] === undefined) (s as any)[k] = GFX_PRESETS[s.gPreset][k];
+      if (o.gAuto === undefined) s.gAuto = false; // quem já escolheu antes não é recalibrado
       s.xh = sanitizeCrosshair(s.xh);
       if (!isModeId(s.mode)) s.mode = 'competitive';
       if (!isMapId(s.mapId)) s.mapId = 'sahel';

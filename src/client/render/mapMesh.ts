@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapData } from '../../shared/map';
 import { type Finish, buildSky, finishMaterial } from './look';
+import { addBlankAO } from './mapAO';
 import { addMapDecor } from './mapDecor';
 import { Rich } from './mapRich';
 import { richBox, richTerrain } from './mapThemes';
@@ -295,6 +296,7 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
   for (const [f, list] of far) {
     const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
     for (const g of list) g.dispose();
+    if (f !== 'emit') addBlankAO(merged);
     const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
     mesh.name = 'map-far-' + f;
     mesh.matrixAutoUpdate = false;
@@ -304,6 +306,7 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
   for (const [f, list] of buckets) {
     const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
     for (const g of list) g.dispose();
+    if (f !== 'emit') addBlankAO(merged);
     const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
     mesh.name = 'map-' + f;
     mesh.matrixAutoUpdate = false;

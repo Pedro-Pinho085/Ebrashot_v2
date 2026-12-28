@@ -410,6 +410,7 @@ menu.innerHTML = `
       ${row('Saturação (vibração de cores)', range('gSat', 0, 2, 0.05, 'pct'))}
       ${row('Limite de FPS', range('gFpsCap', 0, 240, 30, 'fps'))}
       ${row('Mostrar FPS', check('showFps'))}
+      ${row('Painel de desempenho (tempo de quadro, GPU, draw calls, memória)', check('perfHud'))}
     </div>
     <div class="sgroup"><h3>Vídeo avançado</h3>
       ${row('Predefinição global', sel('gPreset', [['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta'], ['ultra', 'Muito alta'], ['custom', 'Personalizada']]))}
@@ -421,8 +422,14 @@ menu.innerHTML = `
       ${row(`Iluminação dinâmica (disparos e explosões) ${NEXT}`, check('gDynLights'))}
       ${row('Distância de visão', sel('gViewDist', L3))}
       ${row('Filtragem de textura', sel('gAniso', [[1, 'Bilinear'], [2, 'Anisotrópica 2x'], [4, 'Anisotrópica 4x'], [8, 'Anisotrópica 8x'], [16, 'Anisotrópica 16x']]))}
+      ${row('Detalhe das superfícies', sel('gDetail', [['off', 'Desligado'], ['basic', 'Cor e rugosidade'], ['full', 'Cor, rugosidade e relevo']]))}
+      ${row('Oclusão ambiente (cantos e frestas mais escuros)', check('gAO'))}
       ${row('Sangue', check('gBlood'))}
       <p class="muted sg-note">${NEXT} aplicado na próxima partida. O resto muda na hora.</p>
+      <div class="srow"><span>Teste de desempenho (percurso fixo, todas as predefinições)</span><div class="sctl">
+        <select id="bench-maps"><option value="cur">Mapa escolhido</option><option value="all">Todos os mapas</option></select>
+        <select id="bench-sec"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="30">30 s</option></select>
+        <button type="button" class="ghost" id="bench-run">Rodar</button></div></div>
     </div>
     <div class="sgroup"><h3>Arma em primeira pessoa (viewmodel)</h3>
       ${row('Campo de visão da arma', range('vmFov', 54, 68, 1))}
@@ -705,6 +712,7 @@ function fillSettings() {
       (settings as any)[k] = val;
       if (out) out.textContent = fmtVal(inp, val);
       // predefinição global preenche as opções; mexer numa opção vira "Personalizada"
+      if (k === 'gPreset' || (GFX_CORE_KEYS as string[]).includes(k)) settings.gAuto = false; // escolha manual: sem recalibração
       if (k === 'gPreset' && val !== 'custom') { applyGfxPreset(settings, val as Exclude<GfxPreset, 'custom'>); fillSettings(); }
       else if ((GFX_CORE_KEYS as string[]).includes(k) && settings.gPreset !== 'custom') {
         settings.gPreset = 'custom';
@@ -722,6 +730,66 @@ function fillSettings() {
     };
   });
 }
+// ----------------------------------------------------------- teste de desempenho
+document.getElementById('bench-run')!.onclick = async () => {
+  if (game) { alert('Saia da partida para rodar o teste de desempenho.'); return; }
+  const all = (document.getElementById('bench-maps') as HTMLSelectElement).value === 'all';
+  const seconds = Number((document.getElementById('bench-sec') as HTMLSelectElement).value);
+  const { runBench, benchCsv, benchReport } = await import('./bench');
+  const { MAP_LIST } = await import('../shared/maps');
+  const maps = all ? MAP_LIST.map((m) => m.id) : [settings.mapId];
+  const presets = ['low', 'medium', 'high', 'ultra'] as const;
+  const total = maps.length * presets.length * 2 * (seconds + 3);
+  if (!confirm(`O teste leva cerca de ${Math.ceil(total / 60)} min (${maps.length} mapa(s) × 4 predefinições × antes/depois). Não mexa no mouse nem troque de aba. Esc cancela.`)) return;
+  const host = document.createElement('div');
+  host.className = 'bench-host';
+  const label = document.createElement('div');
+  label.className = 'bench-label';
+  host.appendChild(label);
+  document.body.appendChild(host);
+  menuScene?.stop();
+  let rows: Awaited<ReturnType<typeof runBench>> = [];
+  try {
+    rows = await runBench(host, { maps, presets: [...presets], seconds, compare: true }, (m) => { label.textContent = m; });
+  } catch (e) {
+    console.error(e);
+    alert('O teste falhou: ' + (e as Error).message);
+  }
+  host.remove();
+  menuScene?.start();
+  if (rows.length) showBenchResults(rows, benchCsv(rows), JSON.stringify(benchReport(rows), null, 1));
+};
+
+function showBenchResults(rows: import('./bench').BenchRow[], csv: string, json: string) {
+  const el = document.createElement('div');
+  el.className = 'bench-res';
+  const f = (v: number | null) => (v === null ? 'n/d' : v.toFixed(1));
+  const byKey = new Map(rows.map((r) => [`${r.map}|${r.preset}|${r.variant}`, r]));
+  el.innerHTML = `<div class="bench-box"><h3>Teste de desempenho</h3>
+    <p class="muted">Tempo de quadro limitado pelo vsync (FPS não passa da taxa do monitor). Para ver a folga, olhe a coluna GPU (n/d = o navegador não expõe o timer).</p>
+    <table><tr><th>Mapa</th><th>Predef.</th><th>Versão</th><th>FPS</th><th>Quadro ms</th><th>p95</th><th>Pior</th><th>CPU ms</th><th>GPU ms</th><th>GPU p95</th><th>Draw calls</th><th>Triâng.</th><th>Resolução</th></tr>
+    ${rows.map((r) => {
+      const base = r.variant === 'atual' ? byKey.get(`${r.map}|${r.preset}|antes`) : undefined;
+      const d = base && base.gpuMs !== null && r.gpuMs !== null ? ` (${r.gpuMs - base.gpuMs >= 0 ? '+' : ''}${(r.gpuMs - base.gpuMs).toFixed(1)})` : '';
+      return `<tr><td>${r.map}</td><td>${r.preset}</td><td>${r.variant}</td><td>${r.fps.toFixed(0)}</td><td>${f(r.avgMs)}</td><td>${f(r.p95)}</td><td>${f(r.worst)}</td><td>${f(r.cpuMs)}</td><td>${f(r.gpuMs)}${d}</td><td>${f(r.gpuP95)}</td><td>${r.calls}</td><td>${(r.tris / 1000).toFixed(0)}k</td><td>${r.w}×${r.h}</td></tr>`;
+    }).join('')}</table>
+    <div class="bench-btns"><button type="button" data-a="json">Baixar JSON</button><button type="button" data-a="csv">Baixar CSV</button><button type="button" class="ghost" data-a="close">Fechar</button></div></div>`;
+  const dl = (name: string, text: string, type: string) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    b.onclick = () => {
+      if (b.dataset.a === 'json') dl('ebrashot-desempenho.json', json, 'application/json');
+      if (b.dataset.a === 'csv') dl('ebrashot-desempenho.csv', csv, 'text/csv');
+      if (b.dataset.a === 'close') el.remove();
+    };
+  });
+  document.body.appendChild(el);
+}
+
 // ----------------------------------------------------------- teclas
 let bindWait: { a: Action; slot: number; btn: HTMLButtonElement } | null = null;
 function renderBinds() {

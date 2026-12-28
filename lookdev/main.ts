@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MapData, MapLook } from '../src/shared/map';
 import { buildMap } from '../src/shared/maps';
-import { aimSun, applyLook, sunDir } from '../src/client/render/look';
+import { aimSun, applyLook, setSurfaceDetail, sunDir } from '../src/client/render/look';
+import { bakeMapAO } from '../src/client/render/mapAO';
 import { buildDynamicMeshes, buildMapMesh } from '../src/client/render/mapMesh';
 import { CLASSIC_VC_MAT, CLASSIC_WEAPON_MAT, VC_MAT, WEAPON_MAT, buildCharacter, buildWeaponCached, poseCharacter, setCharacterWeapon } from '../src/client/render/models';
 import type { WeaponId } from '../src/shared/weapons';
@@ -152,6 +153,8 @@ function buildAfter() {
   shadowCam(sunAfter);
   aimSun(sunAfter, look, new THREE.Vector3());
   const g = buildMapMesh(map, { lite });
+  setSurfaceDetail(lite ? 'off' : 'full', true);
+  void bakeMapAO(g, map).done.catch((e) => console.warn(e));
   shadows(g);
   tris = 0; calls = 0;
   g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { calls++; tris += (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3; } });

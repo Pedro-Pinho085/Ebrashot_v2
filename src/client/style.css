@@ -747,3 +747,14 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .acct-lb-list tr.me { background: rgba(227, 179, 65, .1); }
 .acct-lb-list .sk-note { padding: 10px; }
 @media (max-width: 860px) { .acct { grid-template-columns: 1fr; } }
+
+/* teste de desempenho */
+.bench-host { position: fixed; inset: 0; z-index: 79; background: #000; }
+.bench-label { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 81; font: 600 14px var(--cond, sans-serif); letter-spacing: 1px; color: #fff; background: rgba(0, 0, 0, .6); padding: 6px 12px; pointer-events: none; }
+.bench-res { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, .78); display: flex; align-items: center; justify-content: center; }
+.bench-box { background: #161a1e; border: 1px solid rgba(255, 255, 255, .12); padding: 16px 18px; max-width: 96vw; max-height: 90vh; overflow: auto; }
+.bench-box h3 { margin: 0 0 6px; }
+.bench-box table { border-collapse: collapse; font: 12px ui-monospace, Consolas, monospace; }
+.bench-box th, .bench-box td { padding: 3px 8px; border-bottom: 1px solid rgba(255, 255, 255, .07); text-align: right; white-space: nowrap; }
+.bench-box th:nth-child(-n+3), .bench-box td:nth-child(-n+3) { text-align: left; }
+.bench-btns { display: flex; gap: 8px; margin-top: 12px; }

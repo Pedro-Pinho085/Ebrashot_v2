@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MapLook, MapTheme } from '../../shared/map';
+import { noiseTexture2D } from './noise';
 
 /**
  * Visual estilizado: luz e atmosfera.
@@ -47,16 +48,97 @@ export function buildSky(l: MapLook) {
   return sky;
 }
 
-/** Materiais por acabamento: fosco (reboco, pedra, madeira), acetinado (azulejo, pintura), metal, emissivo e folhagem. */
+/**
+ * Controles globais das superfícies do mapa (uniforms compartilhados por todos os acabamentos):
+ * liga/desliga em tempo real, sem recompilar shader.
+ * - detail: variação de cor e rugosidade por ruído triplanar (textura de ruído pré-calculada)
+ * - bump: relevo fino (perturba a normal pelo gradiente do ruído), some com a distância
+ * - ao: oclusão ambiente pré-calculada por vértice (aoWorker), só na luz indireta
+ */
+const BLANK = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1);
+BLANK.needsUpdate = true;
+export const SURF = {
+  uDetail: { value: 0 }, uBump: { value: 0 }, uAo: { value: 0 },
+  uNoise: { value: BLANK as THREE.Texture },
+};
+
+export function setSurfaceDetail(q: 'off' | 'basic' | 'full', ao: boolean) {
+  if (q !== 'off' && SURF.uNoise.value === BLANK) SURF.uNoise.value = noiseTexture2D();
+  SURF.uDetail.value = q === 'off' ? 0 : 1;
+  SURF.uBump.value = q === 'full' ? 1 : 0;
+  SURF.uAo.value = ao ? 1 : 0;
+}
+
+/** força do detalhe por acabamento: [cor, rugosidade, relevo] */
+const DSTR: Record<Exclude<Finish, 'emit'>, [number, number, number]> = {
+  matte: [0.27, 0.22, 1.0], satin: [0.16, 0.18, 0.35], metal: [0.2, 0.3, 0.45], foliage: [0.3, 0.1, 0.5],
+};
+
+const SURF_VERT_HEAD = `#include <common>
+attribute float bao;
+varying float vBao;
+varying vec3 vWPos;`;
+const SURF_VERT_BODY = `#include <project_vertex>
+vBao = bao;
+vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+const SURF_FRAG_HEAD = `#include <common>
+uniform sampler2D uNoise; uniform float uDetail; uniform float uBump; uniform float uAo; uniform vec3 uDStr;
+varying float vBao; varying vec3 vWPos;
+vec3 surfBump(vec3 p, vec3 n, vec2 dH, float fd) {
+  vec3 sx = normalize(dFdx(p)), sy = normalize(dFdy(p));
+  vec3 r1 = cross(sy, n), r2 = cross(n, sx);
+  float det = dot(sx, r1) * fd;
+  vec3 g = sign(det) * (dH.x * r1 + dH.y * r2);
+  return normalize(abs(det) * n - g);
+}`;
+// cor: depois da cor por vértice; o ruído fica em nz para rugosidade e relevo
+const SURF_COLOR = `#include <color_fragment>
+vec4 nz = vec4(0.5);
+float dfade = 1.0 - smoothstep(22.0, 60.0, distance(vWPos, cameraPosition));
+if (uDetail > 0.5) {
+  vec3 wn = abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))));
+  vec3 tw = wn * wn * wn * wn; tw /= (tw.x + tw.y + tw.z + 1e-5);
+  vec3 p = vWPos * 0.11;
+  nz = texture2D(uNoise, p.zy) * tw.x + texture2D(uNoise, p.xz) * tw.y + texture2D(uNoise, p.xy) * tw.z;
+  float v = (nz.r - 0.5) * 0.75 + (nz.g - 0.5) * 0.55 * dfade;
+  diffuseColor.rgb *= 1.0 + v * uDStr.x;
+}`;
+const SURF_ROUGH = `#include <roughnessmap_fragment>
+roughnessFactor = clamp(roughnessFactor + (nz.a - 0.5) * uDStr.y * uDetail, 0.06, 1.0);`;
+const SURF_NORMAL = `#include <normal_fragment_maps>
+if (uBump > 0.5 && uDetail > 0.5 && dfade > 0.0) {
+  float h = nz.g * 0.65 + (1.0 - nz.b) * 0.35;
+  normal = surfBump(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)) * uDStr.z * dfade, faceDirection);
+}`;
+const SURF_AO = `#include <aomap_fragment>
+float bAo = mix(1.0, vBao, uAo);
+reflectedLight.indirectDiffuse *= bAo;
+reflectedLight.indirectSpecular *= bAo;`;
+
+function surfaceShader(m: THREE.Material, f: Exclude<Finish, 'emit'>, pbr: boolean) {
+  const str = new THREE.Vector3(...DSTR[f]);
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, SURF, { uDStr: { value: str } });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', SURF_VERT_HEAD).replace('#include <project_vertex>', SURF_VERT_BODY);
+    let fs = sh.fragmentShader.replace('#include <common>', SURF_FRAG_HEAD).replace('#include <color_fragment>', SURF_COLOR).replace('#include <aomap_fragment>', SURF_AO);
+    if (pbr) fs = fs.replace('#include <roughnessmap_fragment>', SURF_ROUGH).replace('#include <normal_fragment_maps>', SURF_NORMAL);
+    sh.fragmentShader = fs;
+  };
+  m.customProgramCacheKey = () => 'surf-' + (pbr ? 'pbr' : 'lam');
+  return m;
+}
+
+/** Materiais por acabamento: fosco (reboco, pedra, madeira), acetinado (azulejo, pintura), metal, emissivo e folhagem.
+ *  Toda malha que usa esses materiais (exceto emit) precisa do atributo `bao` (AO por vértice; 1 = aberto). */
 export function finishMaterial(f: Finish, lite: boolean): THREE.Material {
   if (f === 'emit') {
     const m = new THREE.MeshBasicMaterial({ vertexColors: true });
     m.color.setRGB(1.6, 1.45, 1.2); // acima de 1: as lanternas "estouram" com o tone mapping
     return m;
   }
-  if (lite) return new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  if (lite) return surfaceShader(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), f, false);
   const p = { matte: [0.93, 0], satin: [0.55, 0.05], metal: [0.38, 0.65], foliage: [0.8, 0] }[f];
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: p[0], metalness: p[1] });
+  return surfaceShader(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: p[0], metalness: p[1] }), f, true);
 }
 
 export interface LookRig { sun: THREE.DirectionalLight; fill: THREE.HemisphereLight; env: THREE.Texture | null }
