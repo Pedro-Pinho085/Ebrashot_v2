@@ -6,7 +6,7 @@
   "description": "Ebrashot - FPS tático low poly para navegador (PC + Mobile), offline com bots e multiplayer autoritativo.",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build": "tsc --noEmit -p tsconfig.json && vite build && node scripts/compress-dist.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "tsx server/index.ts",
     "sim": "tsx scripts/simulate.ts",

@@ -28,8 +28,8 @@ export interface BenchRow {
 
 const WARMUP = 2.5;
 
-/** Efeitos desligados na variante "antes": os da fase 3 (partículas na GPU, fumaça volumétrica, reflexo). */
-export const BEFORE_KEYS: Partial<GfxCore> = { gGpuParticles: false, gVolSmoke: false, gReflect: false };
+/** Efeitos desligados na variante "antes": os da fase 4 (gradação de cor, antialiasing em tela). */
+export const BEFORE_KEYS: Partial<GfxCore> = { gGrade: false, gPostAA: 'off' };
 
 function cameraPath(mapId: MapId): THREE.CatmullRomCurve3 {
   const map = buildMap(mapId);

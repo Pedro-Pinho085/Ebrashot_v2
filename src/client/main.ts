@@ -428,6 +428,8 @@ menu.innerHTML = `
       ${row('Partículas na GPU (lascas, faíscas e poeira)', check('gGpuParticles'))}
       ${row('Fumaça volumétrica (desligado: sprites)', check('gVolSmoke'))}
       ${row('Reflexo da água (Porto)', check('gReflect'))}
+      ${row('Gradação de cor por mapa', check('gGrade'))}
+      ${row('Antialiasing em tela', sel('gPostAA', [['off', 'Desligado'], ['fxaa', 'FXAA (leve)'], ['smaa', 'SMAA (mais nítido)']]))}
       ${row('Céu e névoa atmosféricos', check('gAtmos'))}
       ${row('Sombra estática do mapa (ao longe; e no lugar da sombra em tempo real se ela estiver desligada)', check('gStaticShadow'))}
       ${row('Sangue', check('gBlood'))}

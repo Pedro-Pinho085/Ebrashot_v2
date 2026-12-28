@@ -22,11 +22,16 @@ const server = createServer((req, res) => {
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, 'index.html');
   if (!existsSync(file)) { res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Build não encontrado. Rode "npm run build" antes de "npm start".'); return; }
   const ext = extname(file);
+  // versão pré-comprimida pelo build (scripts/compress-dist.mjs), se o navegador aceitar
+  const accept = String(req.headers['accept-encoding'] ?? '');
+  const enc = /\bbr\b/.test(accept) && existsSync(file + '.br') ? 'br' : /\bgzip\b/.test(accept) && existsSync(file + '.gz') ? 'gzip' : null;
   res.writeHead(200, {
     'content-type': MIME[ext] ?? 'application/octet-stream',
     'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+    vary: 'Accept-Encoding',
+    ...(enc ? { 'content-encoding': enc } : {}),
   });
-  createReadStream(file).pipe(res);
+  createReadStream(enc === 'br' ? file + '.br' : enc === 'gzip' ? file + '.gz' : file).pipe(res);
 });
 
 attachGameServer(server);

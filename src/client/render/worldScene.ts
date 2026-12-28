@@ -6,7 +6,8 @@ import { aimSun, applyLook, setSurfaceDetail } from './look';
 import { bakeMapAO } from './mapAO';
 import { buildMapMesh } from './mapMesh';
 import { PlanarWater } from './water';
-import { PostFX } from './postfx';
+import { applyGradeMode, setGrade } from './grade';
+import { PostFX, type PostOpts } from './postfx';
 import { SunShadows } from './shadows';
 import { textures } from './textures';
 
@@ -115,6 +116,7 @@ export class WorldView {
   private water: PlanarWater | null = null;
   private last = performance.now();
   private atmos: boolean;
+  private grade: boolean;
   /** chamado quando o reflexo do céu é refeito (a arma em primeira pessoa usa o mesmo) */
   onEnv: (env: THREE.Texture | null) => void = () => {};
 
@@ -122,15 +124,20 @@ export class WorldView {
     private map: MapData, private lite: boolean, private msaa: boolean, g: GfxCore) {
     this.atmos = g.gAtmos && !!map.theme.look;
     setAtmosOn(this.atmos); // antes do PMREM: o reflexo do céu já sai com o céu certo
+    setGrade(map.id); // antes de qualquer shader compilar
     this.w = buildWorldScene(renderer, scene, map, lite);
+    this.grade = g.gGrade;
+    applyGradeMode(renderer, this.grade);
     this.shadows = new SunShadows(renderer, scene, this.w.sun, map, this.w.mapMesh);
   }
 
   get env() { return this.w.env; }
   get postActive() { return !!this.post; }
 
-  apply(g: GfxCore) {
+  /** Aplica as opções; devolve true se mudou algo que troca variantes de shader (o chamador pré-compila). */
+  apply(g: GfxCore): boolean {
     applyWorldGraphics(this.renderer, this.scene, this.w.sun, g, this.shadows);
+    let recompile = false;
     const atm = g.gAtmos && !!this.map.theme.look;
     if (atm !== this.atmos) {
       this.atmos = atm;
@@ -138,22 +145,27 @@ export class WorldView {
       rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.w);
       this.onEnv(this.w.env);
     }
+    // applyLook (montagem/reflexo do céu) volta para ACES puro: a gradação é reaplicada sempre
+    this.grade = g.gGrade;
+    if (applyGradeMode(this.renderer, this.grade)) recompile = true;
     const wantWater = g.gReflect && PlanarWater.wanted(this.map);
     if (wantWater && !this.water) {
       const sz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       this.water = new PlanarWater(this.scene, this.map, sz.x, sz.y);
-      this.compileOffscreen(this.water.mesh.getRenderTarget());
+      recompile = true;
     } else if (!wantWater && this.water) {
       this.water.dispose();
       this.water = null;
     }
-    if (g.gSSAO && !this.post) {
-      this.post = new PostFX(this.renderer, this.scene, this.camera, this.msaa);
-      this.post.compile(this.scene, this.camera);
-    } else if (!g.gSSAO && this.post) {
-      this.post.dispose();
-      this.post = null;
+    const po: PostOpts = { ao: g.gSSAO, aa: g.gPostAA };
+    const wantPost = po.ao || po.aa !== 'off';
+    if (this.post && (!wantPost || !this.post.same(po))) { this.post.dispose(); this.post = null; }
+    if (wantPost && !this.post) {
+      this.post = new PostFX(this.renderer, this.scene, this.camera, this.msaa, po);
+      recompile = true;
     }
+    if (recompile) this.compile();
+    return recompile;
   }
 
   /** Antes de desenhar: caixa da sombra de perto acompanha a câmera. */
@@ -173,9 +185,11 @@ export class WorldView {
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (this.water) { this.camera.updateMatrixWorld(); this.water.render(r, this.scene, this.camera, dt); }
-    if (this.post) this.post.render();
-    else { r.clear(); r.render(this.scene, this.camera); }
-    if (vm) { r.clearDepth(); r.render(vm.scene, vm.camera); }
+    if (this.post) this.post.render(vm);
+    else {
+      r.clear(); r.render(this.scene, this.camera);
+      if (vm) { r.clearDepth(); r.render(vm.scene, vm.camera); }
+    }
   }
 
   setSize(w: number, h: number, dpr: number) { this.post?.setSize(w, h, dpr); this.water?.setSize(w * dpr, h * dpr); }
@@ -187,9 +201,16 @@ export class WorldView {
     if (this.water) this.compileOffscreen(this.water.mesh.getRenderTarget());
   }
 
+  /** Pré-compila outra cena (arma em primeira pessoa) no caminho em uso: tela ou alvo do pós. */
+  compileOverlay(scene: THREE.Scene, camera: THREE.Camera) {
+    if (this.post) this.post.compile(scene, camera);
+    else this.renderer.compile(scene, camera);
+  }
+
   /** Depois de perda de contexto: o que estava desenhado na GPU precisa ser refeito. */
   restore() {
     rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.w);
+    applyGradeMode(this.renderer, this.grade);
     this.onEnv(this.w.env);
     this.shadows.bake();
   }

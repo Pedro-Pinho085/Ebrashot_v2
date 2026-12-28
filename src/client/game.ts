@@ -173,7 +173,7 @@ export class Game {
     const nd = g.gDynRes ? Math.min(this.dpr, this.dprMax) : this.dprMax;
     if (Math.abs(nd - this.dpr) > 0.01 || this.renderer.getPixelRatio() !== nd) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
     // sombras, névoa, filtragem, detalhe e AO das superfícies
-    this.world3d.apply(g);
+    const shadersChanged = this.world3d.apply(g);
     this.perf.setVisible(g.perfHud, document.body);
     // efeitos
     this.effects.lightsOn = g.gDynLights;
@@ -181,7 +181,8 @@ export class Game {
     this.effects.blood = g.gBlood;
     const newFx = this.effects.setGpuParticles(g.gGpuParticles);
     // shaders novos compilados já, não no primeiro uso (evita travada ao ver a primeira fumaça)
-    if (this.effects.setVolumetricSmoke(g.gVolSmoke, smokeSteps(g.gEffects, this.mobile)) || newFx) this.compileAll();
+    const newSmoke = this.effects.setVolumetricSmoke(g.gVolSmoke, smokeSteps(g.gEffects, this.mobile));
+    if (newSmoke || newFx || shadersChanged) this.compileAll();
     // brilho / contraste / saturação (filtro CSS: custo quase zero quando neutro)
     const f = g.gBright === 1 && g.gContrast === 1 && g.gSat === 1 ? '' : `brightness(${g.gBright}) contrast(${g.gContrast}) saturate(${g.gSat})`;
     if (this.renderer.domElement.style.filter !== f) this.renderer.domElement.style.filter = f;
@@ -1447,6 +1448,7 @@ export class Game {
     const undo = this.effects.warm();
     this.world3d.compile();
     undo();
+    this.world3d.compileOverlay(this.vm.scene, this.vm.camera);
   }
 
   exit(reason?: string) {

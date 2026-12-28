@@ -28,6 +28,8 @@ export interface GfxCore {
   gGpuParticles: boolean; // partículas calculadas na GPU (mais partículas, poeira translúcida)
   gVolSmoke: boolean; // fumaça volumétrica por ray marching (desligado: sprites)
   gReflect: boolean; // reflexo planar da água (só no Porto)
+  gGrade: boolean; // gradação de cor por mapa no tone mapping
+  gPostAA: 'off' | 'fxaa' | 'smaa'; // antialiasing em tela (pós-processamento)
 }
 
 export interface Settings extends GfxCore {
@@ -85,10 +87,10 @@ export interface Settings extends GfxCore {
 }
 
 export const GFX_PRESETS: Record<Exclude<GfxPreset, 'custom'>, GfxCore> = {
-  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1, gDetail: 'off', gAO: true, gAtmos: false, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: false, gReflect: false },
-  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4, gDetail: 'basic', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: false },
-  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: true },
-  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: true, gGpuParticles: true, gVolSmoke: true, gReflect: true },
+  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1, gDetail: 'off', gAO: true, gAtmos: false, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: false, gReflect: false, gGrade: true, gPostAA: 'off' },
+  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4, gDetail: 'basic', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: false, gGrade: true, gPostAA: 'fxaa' },
+  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: true, gGrade: true, gPostAA: 'off' },
+  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: true, gGpuParticles: true, gVolSmoke: true, gReflect: true, gGrade: true, gPostAA: 'off' },
 };
 export const GFX_CORE_KEYS = Object.keys(GFX_PRESETS.low) as (keyof GfxCore)[];
 
