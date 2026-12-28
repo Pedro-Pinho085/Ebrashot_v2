@@ -1,3 +1,4 @@
+import { injectAtmosFog } from './atmosphere';
 import * as THREE from 'three';
 import { buildCatalogWeapon, setNoSuppressor, side } from './weaponCatalog';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -47,7 +48,10 @@ export const CLASSIC_WEAPON_MAT = new THREE.MeshPhongMaterial({ vertexColors: tr
  */
 export const WEAPON_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 });
 CLASSIC_WEAPON_MAT.onBeforeCompile = (sh) => weaponShader(sh, false);
-WEAPON_MAT.onBeforeCompile = (sh) => weaponShader(sh, true);
+WEAPON_MAT.onBeforeCompile = (sh) => { weaponShader(sh, true); injectAtmosFog(sh); };
+// personagens: névoa atmosférica igual à do mapa (senão a silhueta distante teria outro tom)
+VC_MAT.onBeforeCompile = (sh) => injectAtmosFog(sh);
+VC_MAT.customProgramCacheKey = () => 'vc-atm';
 WEAPON_MAT.customProgramCacheKey = () => 'weapon-pbr';
 CLASSIC_WEAPON_MAT.customProgramCacheKey = () => 'weapon-classic';
 function weaponShader(sh: THREE.WebGLProgramParametersWithUniforms, pbr: boolean) {

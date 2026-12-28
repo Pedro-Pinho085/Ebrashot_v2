@@ -424,6 +424,9 @@ menu.innerHTML = `
       ${row('Filtragem de textura', sel('gAniso', [[1, 'Bilinear'], [2, 'Anisotrópica 2x'], [4, 'Anisotrópica 4x'], [8, 'Anisotrópica 8x'], [16, 'Anisotrópica 16x']]))}
       ${row('Detalhe das superfícies', sel('gDetail', [['off', 'Desligado'], ['basic', 'Cor e rugosidade'], ['full', 'Cor, rugosidade e relevo']]))}
       ${row('Oclusão ambiente (cantos e frestas mais escuros)', check('gAO'))}
+      ${row('Oclusão ambiente em tela (GTAO: contato de personagens e objetos)', check('gSSAO'))}
+      ${row('Céu e névoa atmosféricos', check('gAtmos'))}
+      ${row('Sombra estática do mapa (ao longe; e no lugar da sombra em tempo real se ela estiver desligada)', check('gStaticShadow'))}
       ${row('Sangue', check('gBlood'))}
       <p class="muted sg-note">${NEXT} aplicado na próxima partida. O resto muda na hora.</p>
       <div class="srow"><span>Teste de desempenho (percurso fixo, todas as predefinições)</span><div class="sctl">

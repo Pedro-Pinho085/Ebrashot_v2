@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import type { MapData } from '../../shared/map';
 import type { GfxCore } from '../settings';
+import { setAtmosOn } from './atmosphere';
 import { aimSun, applyLook, setSurfaceDetail } from './look';
 import { bakeMapAO } from './mapAO';
 import { buildMapMesh } from './mapMesh';
+import { PostFX } from './postfx';
+import { SunShadows } from './shadows';
 import { textures } from './textures';
 
 /**
@@ -62,14 +65,15 @@ export function rebuildEnv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ma
 }
 
 /** Opções que mudam durante a partida: sombras, névoa, filtragem e superfícies. */
-export function applyWorldGraphics(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sun: THREE.DirectionalLight, g: GfxCore) {
-  // sombras
+export function applyWorldGraphics(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sun: THREE.DirectionalLight, g: GfxCore, shadows?: SunShadows) {
+  // sombras (dinâmica perto + estática longe)
   const on = g.gShadows !== 'off';
   const type = g.gShadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   const sm = renderer.shadowMap;
   const recompile = sm.enabled !== on || (on && sm.type !== type);
   sm.enabled = on; sm.type = type;
   sun.castShadow = on;
+  shadows?.configure(g.gShadows, g.gStaticShadow);
   const q = g.gShadows;
   if (q !== 'off') {
     const size = { low: 1024, medium: 2048, high: 4096 }[q];
@@ -97,6 +101,86 @@ export function applyWorldGraphics(renderer: THREE.WebGLRenderer, scene: THREE.S
   }
   // superfícies do mapa (uniforms: sem recompilar)
   setSurfaceDetail(g.gDetail, g.gAO);
+}
+
+/**
+ * Cena do mapa pronta para desenhar: montagem, opções gráficas, sombra em dois níveis, céu atmosférico
+ * e pós-processamento opcional. Usada pela partida e pelo teste de desempenho.
+ */
+export class WorldView {
+  readonly w: WorldScene;
+  readonly shadows: SunShadows;
+  private post: PostFX | null = null;
+  private atmos: boolean;
+  /** chamado quando o reflexo do céu é refeito (a arma em primeira pessoa usa o mesmo) */
+  onEnv: (env: THREE.Texture | null) => void = () => {};
+
+  constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera,
+    private map: MapData, private lite: boolean, private msaa: boolean, g: GfxCore) {
+    this.atmos = g.gAtmos && !!map.theme.look;
+    setAtmosOn(this.atmos); // antes do PMREM: o reflexo do céu já sai com o céu certo
+    this.w = buildWorldScene(renderer, scene, map, lite);
+    this.shadows = new SunShadows(renderer, scene, this.w.sun, map, this.w.mapMesh);
+  }
+
+  get env() { return this.w.env; }
+  get postActive() { return !!this.post; }
+
+  apply(g: GfxCore) {
+    applyWorldGraphics(this.renderer, this.scene, this.w.sun, g, this.shadows);
+    const atm = g.gAtmos && !!this.map.theme.look;
+    if (atm !== this.atmos) {
+      this.atmos = atm;
+      setAtmosOn(atm);
+      rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.w);
+      this.onEnv(this.w.env);
+    }
+    if (g.gSSAO && !this.post) {
+      this.post = new PostFX(this.renderer, this.scene, this.camera, this.msaa);
+      this.post.compile(this.scene, this.camera);
+    } else if (!g.gSSAO && this.post) {
+      this.post.dispose();
+      this.post = null;
+    }
+  }
+
+  /** Antes de desenhar: caixa da sombra de perto acompanha a câmera. */
+  update() { this.shadows.update(this.camera); }
+
+  /** Desenha a cena e, por cima, a arma em primeira pessoa (sem pós). */
+  draw(vm?: { scene: THREE.Scene; camera: THREE.Camera } | null) {
+    const r = this.renderer;
+    if (this.post) this.post.render();
+    else { r.clear(); r.render(this.scene, this.camera); }
+    if (vm) { r.clearDepth(); r.render(vm.scene, vm.camera); }
+  }
+
+  setSize(w: number, h: number, dpr: number) { this.post?.setSize(w, h, dpr); }
+
+  /** Pré-compila nos dois caminhos (tela e alvo do pós). */
+  compile() {
+    this.renderer.compile(this.scene, this.camera);
+    this.post?.compile(this.scene, this.camera);
+  }
+
+  /** Depois de perda de contexto: o que estava desenhado na GPU precisa ser refeito. */
+  restore() {
+    rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.w);
+    this.onEnv(this.w.env);
+    this.shadows.bake();
+  }
+
+  /** `full` = também libera geometrias e materiais da cena (não depois de perda de contexto). */
+  dispose(full: boolean) {
+    this.w.ao.cancel();
+    if (full) {
+      this.post?.dispose();
+      this.shadows.dispose();
+      disposeTree(this.scene);
+      this.w.env?.dispose();
+    } else this.shadows.forget();
+    this.post = null;
+  }
 }
 
 /** Libera geometrias, materiais e texturas de uma árvore de objetos. `keep` = materiais compartilhados que continuam em uso. */

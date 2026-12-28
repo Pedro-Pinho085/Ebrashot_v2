@@ -20,7 +20,7 @@ import { type Connection, squadInviteUrl } from './net';
 import { Effects } from './render/effects';
 import { buildDynamicMeshes } from './render/mapMesh';
 import { DynRes, PerfMonitor } from './render/perf';
-import { type WorldScene, applyWorldGraphics, buildWorldScene, disposeTree, rebuildEnv } from './render/worldScene';
+import { WorldView, disposeTree } from './render/worldScene';
 import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
@@ -92,7 +92,7 @@ export class Game {
   private dprMax = 1;
   private perf!: PerfMonitor;
   private dyn2!: DynRes;
-  private world3d!: WorldScene;
+  private world3d!: WorldView;
   private lite = false;
   private ctxLost = false;
   /** já houve perda de contexto: os ouvintes de dispose do three apontam para o contexto antigo */
@@ -173,7 +173,7 @@ export class Game {
     const nd = g.gDynRes ? Math.min(this.dpr, this.dprMax) : this.dprMax;
     if (Math.abs(nd - this.dpr) > 0.01 || this.renderer.getPixelRatio() !== nd) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
     // sombras, névoa, filtragem, detalhe e AO das superfícies
-    applyWorldGraphics(this.renderer, this.scene, this.sun, g);
+    this.world3d.apply(g);
     this.perf.setVisible(g.perfHud, document.body);
     // efeitos
     this.effects.lightsOn = g.gDynLights;
@@ -237,10 +237,11 @@ export class Game {
     this.camera.rotation.order = 'YXZ';
     const lite = g.gEffects === 'low';
     this.lite = lite;
-    this.world3d = buildWorldScene(this.renderer, this.scene, this.map, lite);
-    this.world3d.ao.done.catch((e) => console.warn(e));
+    this.world3d = new WorldView(this.renderer, this.scene, this.camera, this.map, lite, g.gMsaa, g);
+    this.world3d.w.ao.done.catch((e) => console.warn(e));
+    this.world3d.onEnv = (env) => this.vm.setLook(this.map.theme.look, env);
     this.vm.setLook(this.map.theme.look, this.world3d.env);
-    this.sun = this.world3d.sun;
+    this.sun = this.world3d.w.sun;
     this.perf = new PerfMonitor(this.renderer);
     this.dyn2 = new DynRes(this.mobile ? 1000 / 30 : 1000 / 60);
     canvas.addEventListener('webglcontextlost', this.onCtxLost);
@@ -306,7 +307,7 @@ export class Game {
       return WEAPONS[id].altMode === 'silencer' && slot?.alt ? `${sk}~ns` : sk;
     };
     this.vm.warm();
-    this.renderer.compile(this.scene, this.camera);
+    this.world3d.compile();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
     document.addEventListener('pointerlockchange', this.onLockChange);
@@ -330,6 +331,7 @@ export class Game {
     this.renderer.domElement.style.height = h + 'px';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.world3d?.setSize(w, h, this.renderer.getPixelRatio());
   }
 
   // ---------------------------------------------------------------- rede
@@ -1376,14 +1378,9 @@ export class Game {
   // ---------------------------------------------------------------- render
   private render() {
     if (this.ctxLost) return;
-    const r = this.renderer;
+    this.world3d.update();
     this.perf.gpuBegin();
-    r.clear();
-    r.render(this.scene, this.camera);
-    if (this.vmVisible) {
-      r.clearDepth();
-      r.render(this.vm.scene, this.vm.camera);
-    }
+    this.world3d.draw(this.vmVisible ? this.vm : null);
     this.perf.gpuEnd();
   }
 
@@ -1398,12 +1395,11 @@ export class Game {
 
   private onCtxRestored = () => {
     // o three recria buffers, texturas e shaders sozinho; o que foi desenhado na GPU (reflexo do céu) precisa ser refeito
-    rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.world3d);
-    this.vm.setLook(this.map.theme.look, this.world3d.env);
+    this.world3d.restore();
     this.perf.abandon();
     this.perf = new PerfMonitor(this.renderer);
     this.applyGraphics();
-    this.renderer.compile(this.scene, this.camera);
+    this.world3d.compile();
     this.ctxLost = false;
     this.hud.toast('Gráficos restaurados');
   };
@@ -1455,18 +1451,14 @@ export class Game {
     this.audio.stopAmbience();
     this.audio.los = null;
     this.conn.close();
-    this.world3d.ao.cancel();
     const cv = this.renderer.domElement;
     cv.removeEventListener('webglcontextlost', this.onCtxLost);
     cv.removeEventListener('webglcontextrestored', this.onCtxRestored);
     this.perf.dispose();
     // libera a GPU já (sem esperar o coletor de lixo): várias partidas seguidas estouravam o limite de contextos WebGL
     // depois de uma perda de contexto o forceContextLoss já libera tudo (dispose apagaria objetos do contexto antigo)
-    if (!this.ctxWasLost) {
-      disposeTree(this.scene);
-      disposeTree(this.vm.scene);
-      this.world3d.env?.dispose();
-    }
+    this.world3d.dispose(!this.ctxWasLost);
+    if (!this.ctxWasLost) disposeTree(this.vm.scene);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     cv.remove();

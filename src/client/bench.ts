@@ -7,14 +7,14 @@ import { gpuInfo } from './gpuTier';
 import { buildCharacter, poseCharacter, setCharacterWeapon } from './render/models';
 import { PerfMonitor } from './render/perf';
 import { ViewModel } from './render/viewmodel';
-import { applyWorldGraphics, buildWorldScene, disposeTree } from './render/worldScene';
+import { WorldView, disposeTree } from './render/worldScene';
 import { GFX_PRESETS, type GfxCore, isTouchDevice } from './settings';
 
 /**
  * Teste de desempenho reproduzível: percurso fixo de câmera (spawn T → bomb A → bomb B → spawn CT,
  * pelo grafo de navegação) com 10 personagens e a arma em primeira pessoa, por mapa e predefinição.
  * Resolução fixa (sem resolução dinâmica) para os números serem comparáveis.
- * "antes" = a mesma predefinição com o detalhe de superfície e a AO desligados (como era antes da fase 1).
+ * "antes" = a mesma predefinição sem os efeitos da fase atual (BEFORE_KEYS), para medir o custo da fase.
  */
 
 type PresetId = keyof typeof GFX_PRESETS;
@@ -26,6 +26,9 @@ export interface BenchRow {
 }
 
 const WARMUP = 2.5;
+
+/** Efeitos desligados na variante "antes": os da fase 2 (céu/névoa, sombra estática, GTAO). */
+export const BEFORE_KEYS: Partial<GfxCore> = { gAtmos: false, gStaticShadow: false, gSSAO: false };
 
 function cameraPath(mapId: MapId): THREE.CatmullRomCurve3 {
   const map = buildMap(mapId);
@@ -62,7 +65,7 @@ export async function runBench(host: HTMLElement, opt: BenchOptions, onProgress:
         for (const variant of (opt.compare ? ['antes', 'atual'] : ['atual']) as ('antes' | 'atual')[]) {
           if (cancelled) return rows;
           const g: GfxCore = { ...GFX_PRESETS[preset] };
-          if (variant === 'antes') { g.gDetail = 'off'; g.gAO = false; }
+          if (variant === 'antes') Object.assign(g, BEFORE_KEYS);
           onProgress(`${MAP_LIST.find((m) => m.id === mapId)?.name ?? mapId} · ${preset} · ${variant} (Esc cancela)`);
           rows.push(await segment(host, mapId, curve, g, preset, variant, opt.seconds, touch, () => cancelled));
         }
@@ -88,9 +91,12 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
   const scene = new THREE.Scene();
   const map = buildMap(mapId);
   const lite = g.gEffects === 'low';
-  const w = buildWorldScene(renderer, scene, map, lite);
+  const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.1, 520);
+  camera.rotation.order = 'YXZ';
+  const view = new WorldView(renderer, scene, camera, map, lite, g.gMsaa, g);
+  const w = view.w;
   await w.ao.done.catch(() => 0); // mede com a AO já aplicada
-  applyWorldGraphics(renderer, scene, w.sun, g);
+  view.apply(g);
   // 10 personagens nos spawns, com arma e pose de mira
   const chars: THREE.Object3D[] = [];
   (['T', 'CT'] as Team[]).forEach((t) => map.spawns[t].slice(0, 5).forEach((p, i) => {
@@ -106,10 +112,8 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
   const vm = new ViewModel();
   vm.setLook(map.theme.look, w.env);
   vm.setWeapon('ak47');
-  const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.1, 520);
-  camera.rotation.order = 'YXZ';
   vm.camera.aspect = camera.aspect; vm.camera.fov = 60; vm.camera.updateProjectionMatrix();
-  renderer.compile(scene, camera);
+  view.compile();
   const perf = new PerfMonitor(renderer);
   const frames: number[] = [];
   const cpu: number[] = [];
@@ -134,11 +138,10 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
       camera.position.copy(p);
       const yaw = Math.atan2(-(ahead.x - p.x), -(ahead.z - p.z)) + Math.sin(t * 1.4) * 0.6;
       camera.rotation.set(-0.04 + Math.sin(t * 0.9) * 0.05, yaw, 0);
+      camera.updateMatrixWorld();
+      view.update();
       perf.gpuBegin();
-      renderer.clear();
-      renderer.render(scene, camera);
-      renderer.clearDepth();
-      renderer.render(vm.scene, vm.camera);
+      view.draw(vm);
       perf.gpuEnd();
       perf.end();
       if (t > WARMUP) {
@@ -167,11 +170,9 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
     heapMB: heap ? +(heap.usedJSHeapSize / 1048576).toFixed(0) : null, frames: frames.length,
   };
   // limpeza completa: cada etapa cria e destrói o próprio contexto
-  w.ao.cancel();
   perf.dispose();
-  disposeTree(scene);
+  view.dispose(true);
   disposeTree(vm.scene);
-  w.env?.dispose();
   renderer.dispose();
   renderer.forceContextLoss();
   canvas.remove();

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { MapLook, MapTheme } from '../../shared/map';
+import { injectAtmosFog, setAtmosLook, skyMaterial } from './atmosphere';
 import { noiseTexture2D } from './noise';
+import { injectFarShadow } from './shadows';
 
 /**
  * Visual estilizado: luz e atmosfera.
@@ -16,33 +18,9 @@ export function sunDir(l: MapLook) {
   return new THREE.Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a));
 }
 
-/** Céu: gradiente zênite→horizonte, faixa de névoa no horizonte e halo em volta do sol. */
-export function skyMaterial(l: MapLook) {
-  return new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: {
-      top: { value: new THREE.Color(l.skyTop) }, horizon: { value: new THREE.Color(l.skyHorizon) },
-      haze: { value: new THREE.Color(l.haze) }, sunC: { value: new THREE.Color(l.sun) }, sunD: { value: sunDir(l) },
-    },
-    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `
-      uniform vec3 top; uniform vec3 horizon; uniform vec3 haze; uniform vec3 sunC; uniform vec3 sunD; varying vec3 vDir;
-      void main(){
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        vec3 c = mix(horizon, top, pow(smoothstep(0.0, 0.62, h), 0.75));
-        c = mix(c, haze, 1.0 - smoothstep(-0.02, 0.09, h));
-        float s = max(dot(d, normalize(sunD)), 0.0);
-        c += sunC * (pow(s, 7.0) * 0.32 + pow(s, 90.0) * 0.9) + sunC * step(0.9993, s) * 2.5;
-        gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-}
-
+/** Céu: gradiente zênite→horizonte com halo do sol, ou dispersão atmosférica (atmosphere.ts). */
 export function buildSky(l: MapLook) {
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyMaterial(l));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyMaterial(l, sunDir(l)));
   sky.renderOrder = -1;
   sky.frustumCulled = false;
   return sky;
@@ -123,6 +101,8 @@ function surfaceShader(m: THREE.Material, f: Exclude<Finish, 'emit'>, pbr: boole
     let fs = sh.fragmentShader.replace('#include <common>', SURF_FRAG_HEAD).replace('#include <color_fragment>', SURF_COLOR).replace('#include <aomap_fragment>', SURF_AO);
     if (pbr) fs = fs.replace('#include <roughnessmap_fragment>', SURF_ROUGH).replace('#include <normal_fragment_maps>', SURF_NORMAL);
     sh.fragmentShader = fs;
+    injectAtmosFog(sh);
+    injectFarShadow(sh, 'varying float vBao; varying vec3 vWPos;');
   };
   m.customProgramCacheKey = () => 'surf-' + (pbr ? 'pbr' : 'lam');
   return m;
@@ -149,6 +129,7 @@ export interface LookRig { sun: THREE.DirectionalLight; fill: THREE.HemisphereLi
  */
 export function applyLook(renderer: THREE.WebGLRenderer, scene: THREE.Scene, theme: MapTheme, lite: boolean, rig?: Partial<LookRig>): LookRig {
   const l = theme.look!;
+  setAtmosLook(l, sunDir(l));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = l.exposure;
   if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(l.haze);
