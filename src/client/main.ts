@@ -425,6 +425,9 @@ menu.innerHTML = `
       ${row('Detalhe das superfícies', sel('gDetail', [['off', 'Desligado'], ['basic', 'Cor e rugosidade'], ['full', 'Cor, rugosidade e relevo']]))}
       ${row('Oclusão ambiente (cantos e frestas mais escuros)', check('gAO'))}
       ${row('Oclusão ambiente em tela (GTAO: contato de personagens e objetos)', check('gSSAO'))}
+      ${row('Partículas na GPU (lascas, faíscas e poeira)', check('gGpuParticles'))}
+      ${row('Fumaça volumétrica (desligado: sprites)', check('gVolSmoke'))}
+      ${row('Reflexo da água (Porto)', check('gReflect'))}
       ${row('Céu e névoa atmosféricos', check('gAtmos'))}
       ${row('Sombra estática do mapa (ao longe; e no lugar da sombra em tempo real se ela estiver desligada)', check('gStaticShadow'))}
       ${row('Sangue', check('gBlood'))}

@@ -1,3 +1,4 @@
+import { SMOKE_CY, SMOKE_SQUASH, smokeBlockRadius } from './smokeShape';
 import { BotBrain, botBuy } from './bot';
 import {
   BOMB_TIMER, BTN_CROUCH, BTN_DROP, BTN_FIRE, BTN_USE, BTN_WALK, BUY_TIME, DEFUSE_REWARD, DEFUSE_TIME, DEFUSE_TIME_KIT, DT, FREEZE_TIME,
@@ -1563,14 +1564,13 @@ export class Match {
   /** Segmento a-b atravessa alguma fumaça? */
   smokeBlocks(a: V3, b: V3): boolean {
     for (const s of this.smokes) {
-      if (s.age < 0.6) continue;
-      const c = { x: s.pos.x, y: s.pos.y + 1.6, z: s.pos.z };
-      const R = 3.9 * (1 - 0.8 * s.clear);
-      if (R < 0.8) continue;
+      const R = smokeBlockRadius(s.age, s.clear);
+      if (R === 0) continue;
+      const c = { x: s.pos.x, y: s.pos.y + SMOKE_CY, z: s.pos.z };
       const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
       const L2 = dx * dx + dy * dy + dz * dz || 1;
       const t = clamp(((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) / L2, 0, 1);
-      const px = a.x + dx * t - c.x, py = (a.y + dy * t - c.y) * 1.3, pz = a.z + dz * t - c.z;
+      const px = a.x + dx * t - c.x, py = (a.y + dy * t - c.y) * SMOKE_SQUASH, pz = a.z + dz * t - c.z;
       if (px * px + py * py + pz * pz < R * R) return true;
     }
     return false;

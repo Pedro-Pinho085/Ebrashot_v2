@@ -267,6 +267,14 @@ function wallTrim(m: MapData, dc: Decor, rich: boolean) {
   }
 }
 
+/** Retângulos do mar do Porto (x0, z0, x1, z1), em y = SEA_Y; vazio nos outros mapas. */
+export const SEA_Y = -0.02;
+export function seaRects(m: MapData): [number, number, number, number][] {
+  if (m.id !== 'porto') return [];
+  const b = m.bounds, W = 160;
+  return [[b.x0 - W, b.z0 - W, b.x1 + W, b.z0 - 14], [b.x0 - W, b.z1 + 14, b.x1 + W, b.z1 + W], [b.x0 - W, b.z0 - 14, b.x0 - 20, b.z1 + 14], [b.x1 + 20, b.z0 - 14, b.x1 + W, b.z1 + 14]];
+}
+
 /** Adiciona a decoração temática do mapa às partes da malha estática. */
 export function addMapDecor(m: MapData, parts: Parts, rich = false) {
   const dc = new Decor(parts, 7 + m.id.length * 131);
@@ -281,11 +289,11 @@ export function addMapDecor(m: MapData, parts: Parts, rich = false) {
     case 'porto': {
       horizon(dc, 'city', th.hills);
       // mar ao redor
-      const b = m.bounds, W = 160;
-      for (const [x0, z0, x1, z1] of [[b.x0 - W, b.z0 - W, b.x1 + W, b.z0 - 14], [b.x0 - W, b.z1 + 14, b.x1 + W, b.z1 + W], [b.x0 - W, b.z0 - 14, b.x0 - 20, b.z1 + 14], [b.x1 + 20, b.z0 - 14, b.x1 + W, b.z1 + 14]]) {
+      const b = m.bounds;
+      for (const [x0, z0, x1, z1] of seaRects(m)) {
         const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, 8, 8);
         g.rotateX(-Math.PI / 2);
-        dc.put(g, 0x2d6a8a, (x0 + x1) / 2, -0.02, (z0 + z1) / 2, 0, 0);
+        dc.put(g, 0x2d6a8a, (x0 + x1) / 2, SEA_Y, (z0 + z1) / 2, 0, 0);
       }
       for (let i = 0; i < 40; i++) {
         const p = outside(m, dc, 3, 13);

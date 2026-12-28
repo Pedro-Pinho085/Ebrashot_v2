@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { V3 } from '../../shared/math';
 import type { Mat } from '../../shared/map';
+import type { MapData } from '../../shared/map';
 import { textures } from './textures';
+import { GpuParticles, PARTICLE_TIME } from './gpuParticles';
+import { VolumetricSmoke } from './volSmoke';
 
 const UP = new THREE.Vector3(0, 0, 1);
 const tmpV = new THREE.Vector3();
@@ -42,13 +45,20 @@ export class Effects {
   lightsOn = true;
   blood = true;
   private lightT = 0;
+  /** partículas na GPU (null = caminho de CPU de antes) */
+  private gpu: GpuParticles | null = null;
+  /** fumaça por ray marching (null = sprites) */
+  private vol: VolumetricSmoke | null = null;
+  private lastSmokes: Parameters<Effects['syncSmokes']>[0] = [];
+  private readonly level: 0 | 1 | 2;
 
   /**
    * @param level      0 baixo, 1 médio, 2 alto: quantidade de decals, partículas e chamas
    * @param mobile     mantém a fumaça igual ao comportamento anterior (densidade da fumaça não depende da qualidade)
    * @param dynLights  cria a luz dinâmica de disparos e explosões
    */
-  constructor(private scene: THREE.Scene, level: 0 | 1 | 2, mobile: boolean, dynLights: boolean) {
+  constructor(private scene: THREE.Scene, level: 0 | 1 | 2, mobile: boolean, dynLights: boolean, private map?: MapData) {
+    this.level = level;
     const T = textures();
     const trMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
     const trGeo = new THREE.BoxGeometry(0.018, 0.018, 1);
@@ -148,6 +158,7 @@ export class Effects {
   }
 
   burst(p: V3, n: V3, color: number, count: number, speed: number, size: number, life: number, grav = 9, spread = 1) {
+    if (this.gpu) { this.gpu.burst(p, n, color, count, speed, size, life, grav, spread); return; }
     for (let i = 0; i < count; i++) {
       const idx = this.partFree.pop();
       if (idx === undefined) return;
@@ -168,6 +179,8 @@ export class Effects {
     this.decal(p, n);
     this.burst(p, n, MAT_PARTICLE[m], m === 'metal' ? 6 : 5, m === 'metal' ? 5 : 2.5, 0.035, 0.45, 9, 1.2);
     if (m === 'metal') this.burst(p, n, 0xfff0a0, 3, 7, 0.02, 0.2, 4, 1.5);
+    // poeira translúcida (só com partículas na GPU: no caminho de CPU não há billboards)
+    else if (this.gpu && m !== 'glass') this.gpu.puff(p, n, MAT_PARTICLE[m], 2, 0.9, 0.35, 0.9);
   }
 
   /** Vidraça estilhaçando: cacos caindo pela área toda do vidro. */
@@ -205,6 +218,7 @@ export class Effects {
     b.mesh.visible = b.sp.visible = true;
     this.burst({ x: p.x, y: p.y + 0.2, z: p.z }, { x: 0, y: 1, z: 0 }, 0xffa040, big ? 60 : 30, big ? 14 : 9, 0.09, 0.9, 6, 2.2);
     this.burst({ x: p.x, y: p.y + 0.2, z: p.z }, { x: 0, y: 1, z: 0 }, 0x3a332c, big ? 40 : 20, big ? 6 : 4, 0.25, 1.6, -0.5, 2);
+    if (this.gpu) this.gpu.puff({ x: p.x, y: p.y + 0.5, z: p.z }, { x: 0, y: 0.6, z: 0 }, 0x4a423a, big ? 14 : 8, big ? 3.5 : 2.2, big ? 2.6 : 1.7, 2.4, -0.4);
     this.decal({ x: p.x, y: p.y + 0.01, z: p.z }, { x: 0, y: 1, z: 0 });
     if (this.light && this.lightsOn) { this.light.position.set(p.x, p.y + 1, p.z); this.light.intensity = big ? 40 : 15; this.light.distance = big ? 40 : 18; this.lightT = 0.25; }
   }
@@ -220,6 +234,8 @@ export class Effects {
 
   /** Sincroniza nuvens de fumaça com o snapshot. */
   syncSmokes(list: { id: number; x: number; y: number; z: number; age: number; life: number; cl?: number }[]) {
+    this.lastSmokes = list;
+    if (this.vol) { this.vol.sync(list); list = []; }
     for (const c of this.clouds.values()) c.seen = false;
     for (const s of list) {
       let c = this.clouds.get(s.id);
@@ -273,7 +289,10 @@ export class Effects {
     for (const [id, f] of this.fires) if (!f.seen) { f.group.visible = false; f.id = -1; this.fires.delete(id); }
   }
 
-  update(dt: number) {
+  update(dt: number, cam?: THREE.Vector3) {
+    PARTICLE_TIME.value += dt;
+    if (this.gpu) this.gpu.flush();
+    if (this.vol && cam) this.vol.update(dt, cam);
     for (const t of this.tracers) {
       if (!t.active) continue;
       t.t += dt;
@@ -319,5 +338,36 @@ export class Effects {
       b.sp.material.opacity = 1 - k;
     }
     if (this.light && this.lightT > 0) { this.lightT -= dt; if (this.lightT <= 0) this.light.intensity = 0; }
+  }
+
+  /** Liga/desliga as partículas na GPU (as que estão no ar no caminho antigo terminam sozinhas). */
+  setGpuParticles(on: boolean): boolean {
+    const created = on && !this.gpu;
+    if (created) this.gpu = new GpuParticles(this.scene, this.level, textures().puff);
+    else if (!on && this.gpu) { this.gpu.dispose(); this.gpu.chunks.mesh.removeFromParent(); this.gpu.dust.mesh.removeFromParent(); this.gpu = null; }
+    return created;
+  }
+
+  /** Liga/desliga a fumaça volumétrica; troca na hora (as nuvens ativas passam para o outro caminho). */
+  setVolumetricSmoke(on: boolean, steps: number): boolean {
+    if (!this.map) return false;
+    const created = on && !this.vol;
+    if (created) this.vol = new VolumetricSmoke(this.scene, this.map, steps);
+    else if (!on && this.vol) { this.vol.dispose(); this.vol = null; }
+    this.vol?.setSteps(steps);
+    const list = this.lastSmokes;
+    this.syncSmokes([]);
+    this.syncSmokes(list);
+    return created;
+  }
+
+  /** Para o pré-compilador: deixa visíveis as variantes que só aparecem em jogo. Devolve o desfazer. */
+  warm(): () => void {
+    return this.vol ? this.vol.warm() : () => {};
+  }
+
+  dispose() {
+    this.gpu?.dispose();
+    this.vol?.dispose();
   }
 }

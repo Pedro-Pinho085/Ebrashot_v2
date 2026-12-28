@@ -25,6 +25,9 @@ export interface GfxCore {
   gAtmos: boolean; // céu com dispersão atmosférica e névoa com perspectiva aérea
   gStaticShadow: boolean; // sombra estática do mapa (longe; e em tudo com as sombras em tempo real desligadas)
   gSSAO: boolean; // oclusão ambiente em tela (GTAO, meia resolução)
+  gGpuParticles: boolean; // partículas calculadas na GPU (mais partículas, poeira translúcida)
+  gVolSmoke: boolean; // fumaça volumétrica por ray marching (desligado: sprites)
+  gReflect: boolean; // reflexo planar da água (só no Porto)
 }
 
 export interface Settings extends GfxCore {
@@ -82,10 +85,10 @@ export interface Settings extends GfxCore {
 }
 
 export const GFX_PRESETS: Record<Exclude<GfxPreset, 'custom'>, GfxCore> = {
-  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1, gDetail: 'off', gAO: true, gAtmos: false, gStaticShadow: true, gSSAO: false },
-  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4, gDetail: 'basic', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false },
-  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false },
-  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: true },
+  low: { gScale: 0.75, gMsaa: false, gShadows: 'off', gEffects: 'low', gDynLights: false, gViewDist: 'low', gAniso: 1, gDetail: 'off', gAO: true, gAtmos: false, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: false, gReflect: false },
+  medium: { gScale: 1, gMsaa: false, gShadows: 'low', gEffects: 'medium', gDynLights: true, gViewDist: 'medium', gAniso: 4, gDetail: 'basic', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: false },
+  high: { gScale: 1, gMsaa: true, gShadows: 'medium', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 8, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: false, gGpuParticles: true, gVolSmoke: true, gReflect: true },
+  ultra: { gScale: 1.25, gMsaa: true, gShadows: 'high', gEffects: 'high', gDynLights: true, gViewDist: 'high', gAniso: 16, gDetail: 'full', gAO: true, gAtmos: true, gStaticShadow: true, gSSAO: true, gGpuParticles: true, gVolSmoke: true, gReflect: true },
 };
 export const GFX_CORE_KEYS = Object.keys(GFX_PRESETS.low) as (keyof GfxCore)[];
 
@@ -180,4 +183,10 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* ignora */ }
+}
+
+/** Passos do ray marching da fumaça volumétrica por nível de efeitos. */
+export function smokeSteps(effects: 'low' | 'medium' | 'high', mobile: boolean): number {
+  const n = ({ low: 14, medium: 20, high: 28 } as const)[effects];
+  return mobile ? Math.min(n, 16) : n;
 }

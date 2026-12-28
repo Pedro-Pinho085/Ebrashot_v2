@@ -8,7 +8,8 @@ import { buildCharacter, poseCharacter, setCharacterWeapon } from './render/mode
 import { PerfMonitor } from './render/perf';
 import { ViewModel } from './render/viewmodel';
 import { WorldView, disposeTree } from './render/worldScene';
-import { GFX_PRESETS, type GfxCore, isTouchDevice } from './settings';
+import { Effects } from './render/effects';
+import { GFX_PRESETS, type GfxCore, isTouchDevice, smokeSteps } from './settings';
 
 /**
  * Teste de desempenho reproduzível: percurso fixo de câmera (spawn T → bomb A → bomb B → spawn CT,
@@ -27,8 +28,8 @@ export interface BenchRow {
 
 const WARMUP = 2.5;
 
-/** Efeitos desligados na variante "antes": os da fase 2 (céu/névoa, sombra estática, GTAO). */
-export const BEFORE_KEYS: Partial<GfxCore> = { gAtmos: false, gStaticShadow: false, gSSAO: false };
+/** Efeitos desligados na variante "antes": os da fase 3 (partículas na GPU, fumaça volumétrica, reflexo). */
+export const BEFORE_KEYS: Partial<GfxCore> = { gGpuParticles: false, gVolSmoke: false, gReflect: false };
 
 function cameraPath(mapId: MapId): THREE.CatmullRomCurve3 {
   const map = buildMap(mapId);
@@ -113,7 +114,14 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
   vm.setLook(map.theme.look, w.env);
   vm.setWeapon('ak47');
   vm.camera.aspect = camera.aspect; vm.camera.fov = 60; vm.camera.updateProjectionMatrix();
+  // efeitos da fase 3 em cena: 3 fumaças no percurso, impactos à frente da câmera e uma explosão a cada 2 s
+  const fx = new Effects(scene, ({ low: 0, medium: 1, high: 2 } as const)[g.gEffects], touch, g.gDynLights, map);
+  fx.setGpuParticles(g.gGpuParticles);
+  fx.setVolumetricSmoke(g.gVolSmoke, smokeSteps(g.gEffects, touch));
+  const smokePts = [0.3, 0.55, 0.8].map((k) => curve.getPointAt(k));
+  const undo = fx.warm();
   view.compile();
+  undo();
   const perf = new PerfMonitor(renderer);
   const frames: number[] = [];
   const cpu: number[] = [];
@@ -139,6 +147,17 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
       const yaw = Math.atan2(-(ahead.x - p.x), -(ahead.z - p.z)) + Math.sin(t * 1.4) * 0.6;
       camera.rotation.set(-0.04 + Math.sin(t * 0.9) * 0.05, yaw, 0);
       camera.updateMatrixWorld();
+      fx.syncSmokes(smokePts.map((q, i) => ({ id: i + 1, x: q.x, y: q.y - 1.6, z: q.z, age: 1 + (t % 15), life: 18 })));
+      if (Math.floor(t * 4) !== Math.floor((t - dt / 1000) * 4)) {
+        camera.getWorldDirection(ahead);
+        const hit = p.clone().addScaledVector(ahead, 6);
+        fx.impact({ x: hit.x, y: hit.y, z: hit.z }, { x: -ahead.x, y: 0.3, z: -ahead.z }, 'concrete');
+      }
+      if (Math.floor(t / 2) !== Math.floor((t - dt / 1000) / 2)) {
+        camera.getWorldDirection(ahead);
+        fx.explosion({ x: p.x + ahead.x * 12, y: p.y - 1.6, z: p.z + ahead.z * 12 }, false);
+      }
+      fx.update(dt / 1000, camera.position);
       view.update();
       perf.gpuBegin();
       view.draw(vm);
@@ -171,6 +190,7 @@ async function segment(host: HTMLElement, mapId: MapId, curve: THREE.CatmullRomC
   };
   // limpeza completa: cada etapa cria e destrói o próprio contexto
   perf.dispose();
+  fx.dispose();
   view.dispose(true);
   disposeTree(vm.scene);
   renderer.dispose();

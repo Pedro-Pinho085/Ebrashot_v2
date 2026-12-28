@@ -5,6 +5,7 @@ import { setAtmosOn } from './atmosphere';
 import { aimSun, applyLook, setSurfaceDetail } from './look';
 import { bakeMapAO } from './mapAO';
 import { buildMapMesh } from './mapMesh';
+import { PlanarWater } from './water';
 import { PostFX } from './postfx';
 import { SunShadows } from './shadows';
 import { textures } from './textures';
@@ -111,6 +112,8 @@ export class WorldView {
   readonly w: WorldScene;
   readonly shadows: SunShadows;
   private post: PostFX | null = null;
+  private water: PlanarWater | null = null;
+  private last = performance.now();
   private atmos: boolean;
   /** chamado quando o reflexo do céu é refeito (a arma em primeira pessoa usa o mesmo) */
   onEnv: (env: THREE.Texture | null) => void = () => {};
@@ -135,6 +138,15 @@ export class WorldView {
       rebuildEnv(this.renderer, this.scene, this.map, this.lite, this.w);
       this.onEnv(this.w.env);
     }
+    const wantWater = g.gReflect && PlanarWater.wanted(this.map);
+    if (wantWater && !this.water) {
+      const sz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.water = new PlanarWater(this.scene, this.map, sz.x, sz.y);
+      this.compileOffscreen(this.water.mesh.getRenderTarget());
+    } else if (!wantWater && this.water) {
+      this.water.dispose();
+      this.water = null;
+    }
     if (g.gSSAO && !this.post) {
       this.post = new PostFX(this.renderer, this.scene, this.camera, this.msaa);
       this.post.compile(this.scene, this.camera);
@@ -147,20 +159,32 @@ export class WorldView {
   /** Antes de desenhar: caixa da sombra de perto acompanha a câmera. */
   update() { this.shadows.update(this.camera); }
 
+  /** Variantes de shader para desenho fora da tela (sem tone mapping, espaço linear): o reflexo usa estas. */
+  private compileOffscreen(rt: THREE.WebGLRenderTarget) {
+    const r = this.renderer, prev = r.getRenderTarget();
+    r.setRenderTarget(rt);
+    r.compile(this.scene, this.camera);
+    r.setRenderTarget(prev);
+  }
+
   /** Desenha a cena e, por cima, a arma em primeira pessoa (sem pós). */
   draw(vm?: { scene: THREE.Scene; camera: THREE.Camera } | null) {
     const r = this.renderer;
+    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    if (this.water) { this.camera.updateMatrixWorld(); this.water.render(r, this.scene, this.camera, dt); }
     if (this.post) this.post.render();
     else { r.clear(); r.render(this.scene, this.camera); }
     if (vm) { r.clearDepth(); r.render(vm.scene, vm.camera); }
   }
 
-  setSize(w: number, h: number, dpr: number) { this.post?.setSize(w, h, dpr); }
+  setSize(w: number, h: number, dpr: number) { this.post?.setSize(w, h, dpr); this.water?.setSize(w * dpr, h * dpr); }
 
   /** Pré-compila nos dois caminhos (tela e alvo do pós). */
   compile() {
     this.renderer.compile(this.scene, this.camera);
     this.post?.compile(this.scene, this.camera);
+    if (this.water) this.compileOffscreen(this.water.mesh.getRenderTarget());
   }
 
   /** Depois de perda de contexto: o que estava desenhado na GPU precisa ser refeito. */
@@ -175,11 +199,13 @@ export class WorldView {
     this.w.ao.cancel();
     if (full) {
       this.post?.dispose();
+      this.water?.dispose();
       this.shadows.dispose();
       disposeTree(this.scene);
       this.w.env?.dispose();
     } else this.shadows.forget();
     this.post = null;
+    this.water = null;
   }
 }
 

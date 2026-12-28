@@ -25,7 +25,7 @@ import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
-import { type Settings, applyGfxPreset, saveSettings } from './settings';
+import { type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
 import { type SkinWallet, loadWallet, payMatch } from './skinStore';
 import { account, applyMatchResult, claimOffline } from './account';
 import { enterGameFullscreen } from './keyGuard';
@@ -179,6 +179,9 @@ export class Game {
     this.effects.lightsOn = g.gDynLights;
     if (!g.gDynLights && this.effects.light) this.effects.light.intensity = 0;
     this.effects.blood = g.gBlood;
+    const newFx = this.effects.setGpuParticles(g.gGpuParticles);
+    // shaders novos compilados já, não no primeiro uso (evita travada ao ver a primeira fumaça)
+    if (this.effects.setVolumetricSmoke(g.gVolSmoke, smokeSteps(g.gEffects, this.mobile)) || newFx) this.compileAll();
     // brilho / contraste / saturação (filtro CSS: custo quase zero quando neutro)
     const f = g.gBright === 1 && g.gContrast === 1 && g.gSat === 1 ? '' : `brightness(${g.gBright}) contrast(${g.gContrast}) saturate(${g.gSat})`;
     if (this.renderer.domElement.style.filter !== f) this.renderer.domElement.style.filter = f;
@@ -249,7 +252,7 @@ export class Game {
     this.dyn = buildDynamicMeshes(this.map);
     this.scene.add(this.dyn.group);
     const lvl = ({ low: 0, medium: 1, high: 2 } as const)[g.gEffects];
-    this.effects = new Effects(this.scene, lvl, this.mobile, g.gDynLights);
+    this.effects = new Effects(this.scene, lvl, this.mobile, g.gDynLights, this.map);
     this.applyGraphics();
     // áudio: sons atrás de paredes ficam abafados; vento ambiente durante a partida
     this.audio.los = (a, b) => this.world.los(a, b);
@@ -307,7 +310,7 @@ export class Game {
       return WEAPONS[id].altMode === 'silencer' && slot?.alt ? `${sk}~ns` : sk;
     };
     this.vm.warm();
-    this.world3d.compile();
+    this.compileAll();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
     document.addEventListener('pointerlockchange', this.onLockChange);
@@ -422,7 +425,7 @@ export class Game {
 
     this.updateCamera(dt, alpha);
     this.updateWorldObjects(dt, now / 1000);
-    this.effects.update(dt);
+    this.effects.update(dt, this.camera.position);
     this.updateHud(dt);
     this.render();
     this.adaptQuality(dtRaw);
@@ -1399,7 +1402,7 @@ export class Game {
     this.perf.abandon();
     this.perf = new PerfMonitor(this.renderer);
     this.applyGraphics();
-    this.world3d.compile();
+    this.compileAll();
     this.ctxLost = false;
     this.hud.toast('Gráficos restaurados');
   };
@@ -1439,6 +1442,13 @@ export class Game {
     saveSettings(g);
   }
 
+  /** Pré-compila os shaders da cena, inclusive variantes que só aparecem em jogo (fumaça com a câmera dentro). */
+  private compileAll() {
+    const undo = this.effects.warm();
+    this.world3d.compile();
+    undo();
+  }
+
   exit(reason?: string) {
     if (!this.running) return;
     this.running = false;
@@ -1457,6 +1467,7 @@ export class Game {
     this.perf.dispose();
     // libera a GPU já (sem esperar o coletor de lixo): várias partidas seguidas estouravam o limite de contextos WebGL
     // depois de uma perda de contexto o forceContextLoss já libera tudo (dispose apagaria objetos do contexto antigo)
+    if (!this.ctxWasLost) this.effects.dispose();
     this.world3d.dispose(!this.ctxWasLost);
     if (!this.ctxWasLost) disposeTree(this.vm.scene);
     this.renderer.dispose();
