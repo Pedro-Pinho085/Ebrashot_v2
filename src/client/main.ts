@@ -10,11 +10,15 @@ import { loadWallet, walletBuy, walletEquip, walletScrape, walletSell, walletSpe
 import { emblemDataURL } from './render/decals';
 import * as Acc from './account';
 import { canLockKeys, enterGameFullscreen, exitGameFullscreen, guardUnload } from './keyGuard';
-import { tierColor } from '../shared/ranks';
+import { PLACEMENT, TIERS, UNRANKED, tierColor, tierIndex } from '../shared/ranks';
+import {
+  COIN_TIERS, EVENT_SHOP, MAX_LEVEL, MEDAL_COLORS, MEDAL_NAMES, WEEKLY_BONUS, XP_PER_LEVEL, coinTier, isoWeek, missionById, seasonName,
+} from '../shared/progress';
+import { buyEventItem, loadProgress } from './progressStore';
 import { RARITY_COLORS, RARITY_NAMES, SKINS, skinById } from '../shared/skins';
 import {
   COUNTER_MULT, type EquipSlot, GLOVES, GRAFFITI, type Item, type ItemKind, KNIVES, MUSIC, STICKERS, TRADE_UP_N,
-  itemName, itemValue, kindOf, paintSpec, priceOf, rarityOf, specOfItem, stickerById,
+  isEventDef, itemName, itemValue, kindOf, paintSpec, priceOf, rarityOf, specOfItem, stickerById,
 } from '../shared/items';
 import {
   type Connection, SquadSession, WsConnection, defaultServerUrl, listRooms, loadRejoin, normalizeSquadCode, saveRejoin, squadInviteUrl,
@@ -41,7 +45,7 @@ const app = document.getElementById('app')!;
 const menu = document.getElementById('menu')!;
 
 const TITLES: Record<string, string> = {
-  'scr-main': 'Início', 'scr-skins': 'Inventário', 'scr-account': 'Conta & Ranking', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
+  'scr-main': 'Início', 'scr-skins': 'Inventário', 'scr-account': 'Conta & Ranking', 'scr-career': 'Carreira', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
 };
 let current = 'scr-main';
 let xhBack = 'scr-main';
@@ -55,6 +59,7 @@ function show(id: string) {
   menu.querySelectorAll<HTMLElement>('.topnav [data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === navActive));
   menu.dataset.screen = id;
   if (id === 'scr-account') openAccount();
+  if (id === 'scr-career') renderCareer();
   const t = menu.querySelector('.tb-title');
   if (t) t.textContent = TITLES[id] ?? '';
   const nm = menu.querySelector('.tb-name');
@@ -132,12 +137,12 @@ function swatch(it: { d: string; f?: string }): string {
 }
 
 function shopDefs(cat: ItemKind): { d: string; name: string; rar: number }[] {
-  if (cat === 'paint') return SKINS.map((s) => ({ d: s.id, name: s.name, rar: s.tier }));
+  if (cat === 'paint') return SKINS.filter((s) => !s.ev).map((s) => ({ d: s.id, name: s.name, rar: s.tier }));
   if (cat === 'knife') return KNIVES.map((k) => ({ d: k.id, name: '★ ' + k.name, rar: 6 }));
   if (cat === 'glove') return GLOVES.map((g) => ({ d: g.id, name: '★ Luvas ' + g.name, rar: 6 }));
-  if (cat === 'sticker') return STICKERS.map((s) => ({ d: s.id, name: s.name + (s.fin ? ` (${['', 'Holo', 'Brilhante', 'Dourado'][s.fin]})` : ''), rar: 1 + s.fin }));
-  if (cat === 'graffiti') return GRAFFITI.map((g) => ({ d: g.id, name: g.name, rar: 1 }));
-  return MUSIC.map((m) => ({ d: m.id, name: m.name, rar: 2 }));
+  if (cat === 'sticker') return STICKERS.filter((s) => !isEventDef(s.id)).map((s) => ({ d: s.id, name: s.name + (s.fin ? ` (${['', 'Holo', 'Brilhante', 'Dourado'][s.fin]})` : ''), rar: 1 + s.fin }));
+  if (cat === 'graffiti') return GRAFFITI.filter((s) => !isEventDef(s.id)).map((g) => ({ d: g.id, name: g.name, rar: 1 }));
+  return MUSIC.filter((s) => !isEventDef(s.id)).map((m) => ({ d: m.id, name: m.name, rar: 2 }));
 }
 
 const isPaintable = (w: WeaponId) => WEAPONS[w].slot <= 1 && WEAPONS[w].cls !== 'shield';
@@ -263,6 +268,48 @@ async function invRun(fn: () => Promise<unknown>, okSound: 'buy' | 'click' = 'cl
   applyAgent();
 }
 
+// ----------------------------------------------------------- carreira (patente, nível, medalhas, evento)
+function itemLabel(d: string) {
+  const it = { u: 'x', d } as Item;
+  return itemName(it);
+}
+function renderCareer() {
+  const career = menu.querySelector('.career') as HTMLElement;
+  const p = loadProgress();
+  const acc = Acc.account();
+  const week = isoWeek();
+  // patente
+  const tier = acc ? acc.tier : '';
+  const ti = tier ? tierIndex(tier) : 0;
+  const rank = acc
+    ? `<div class="cr-rank" style="--tc:${tierColor(tier)}"><div class="cr-ins">${ti ? '▲'.repeat(1 + Math.floor((ti - 1) / 6)) : '?'}</div><div><small>Patente ${ti ? `${ti}/18` : ''}</small><b>${esc(tier)}</b><span>${tier === UNRANKED ? `Jogue ${PLACEMENT} partidas ranqueadas online para receber patente.` : `Rating ${acc.rating}`}</span></div></div>`
+    : `<div class="cr-rank"><div class="cr-ins">?</div><div><small>Patente</small><b>${UNRANKED}</b><span>Entre numa conta e jogue ranqueadas online (Competitivo, Premier, Wingman, Resgate).</span></div></div>`;
+  const ladder = `<div class="cr-ladder">${TIERS.map((t, i) => `<i title="${esc(t.name)} · ${t.min}+" style="background:${t.color}" class="${i + 1 === ti ? 'on' : ''}"></i>`).join('')}</div>`;
+  // nível
+  const bonusLeft = Math.max(0, WEEKLY_BONUS - p.weekXp);
+  const lvl = `<div class="cr-card"><div class="cr-h"><b>Nível ${p.level}</b><small>de ${MAX_LEVEL}</small></div>
+    <div class="cr-bar"><i style="width:${(p.xp / XP_PER_LEVEL) * 100}%"></i><span>${p.xp} / ${XP_PER_LEVEL} XP</span></div>
+    <p class="sk-note">Bônus semanal: ${bonusLeft ? `mais ${bonusLeft} XP rendem em dobro esta semana` : 'usado (volta na segunda)'}. Cada nível dá ${100} pontos de inventário. Passando do ${MAX_LEVEL} você ganha a medalha do ano e volta ao nível 1 (a segunda medalha do mesmo ano melhora a cor).</p>
+    <div class="cr-medals">${p.medals.length ? p.medals.map((m) => `<span class="cr-medal" style="--mc:${MEDAL_COLORS[m.tier]}" title="Medalha ${MEDAL_NAMES[m.tier]} ${m.year}">✪<small>${m.year}</small></span>`).join('') : '<small class="sk-note">Nenhuma medalha ainda.</small>'}</div></div>`;
+  // evento
+  const ct = coinTier(p.ev.stars);
+  const next = COIN_TIERS[ct + 1];
+  const miss = p.ev.missions.map((mp) => {
+    const def = missionById(mp.id)!;
+    const done = p.ev.done.includes(`${mp.id}@${week}`);
+    return `<div class="cr-miss ${done ? 'done' : ''}"><div><b>${esc(def.text)}</b><small>+${def.coins} ficha${def.coins > 1 ? 's' : ''} · +${def.xp} XP · ★1</small></div>
+      <div class="cr-bar sm"><i style="width:${(mp.n / def.goal) * 100}%"></i><span>${done ? 'Concluída' : `${mp.n} / ${def.goal}`}</span></div></div>`;
+  }).join('');
+  const shop = EVENT_SHOP.map((e) => `<div class="sk-card" data-evd="${e.d}">${swatchFor(e.d)}<div class="sk-info"><b>${esc(itemLabel(e.d))}</b><small>${p.ev.bought.includes(e.d) ? 'já trocado (pode trocar de novo)' : 'exclusivo do evento'}</small></div>
+    <button type="button" class="${p.ev.coins >= e.coins ? 'primary' : 'ghost poor'}" data-act="evbuy">${e.coins} ficha${e.coins > 1 ? 's' : ''}</button></div>`).join('');
+  const ev = `<div class="cr-card"><div class="cr-h"><b>${esc(seasonName(p.ev.season))}</b><small>missões trocam toda segunda</small></div>
+    <div class="cr-coin" style="--cc:${COIN_TIERS[ct].color}"><span class="coin">●</span><div><b>Moeda ${COIN_TIERS[ct].name}</b><small>★ ${p.ev.stars} estrela${p.ev.stars === 1 ? '' : 's'}${next ? ` · ${next.stars - p.ev.stars} para ${next.name}` : ' · nível máximo'}</small></div><span class="cr-fichas">${p.ev.coins} ficha${p.ev.coins === 1 ? '' : 's'}</span></div>
+    <div class="cr-missions">${miss}</div>
+    <div class="cr-h"><b>Troca de fichas</b></div><div class="cr-shop">${shop}</div><div class="sk-msg cr-msg"></div></div>`;
+  career.innerHTML = `<div class="cr-col"><div class="cr-card">${rank}${ladder}</div>${lvl}</div><div class="cr-col">${ev}</div>`;
+}
+function swatchFor(d: string) { return swatch({ d }); }
+
 function esc(s: string) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!); }
 
 async function copyText(text: string): Promise<boolean> {
@@ -315,6 +362,7 @@ menu.innerHTML = `
   <nav class="tn-tabs">
     <button data-go="scr-main"><b>⌂</b><span>Início</span></button>
     <button data-go="scr-skins"><b>◆</b><span>Inventário</span></button>
+    <button data-go="scr-career"><b>▲</b><span>Carreira</span></button>
     <button data-go="scr-account"><b>★</b><span>Conta</span></button>
     <button data-go="scr-crosshair"><b>⌖</b><span>Mira</span></button>
     <button data-go="hud"><b>✥</b><span>HUD</span></button>
@@ -372,6 +420,7 @@ menu.innerHTML = `
     <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Tudo é só visual e aparece para os outros jogadores online. <span class="sk-where"></span></p>
   </div>
 </section>
+<section class="screen" id="scr-career"><div class="career"></div></section>
 <section class="screen" id="scr-account">
   <div class="acct">
     <div class="acct-me"></div>
@@ -686,6 +735,15 @@ menu.querySelector('.skins')!.addEventListener('click', (e) => {
   audio.ui('click');
   applyAgent();
 });
+menu.querySelector('.career')!.addEventListener('click', (e) => {
+  const career = e.currentTarget as HTMLElement;
+  const t = e.target as HTMLElement;
+  if (t.closest('[data-act="evbuy"]')) {
+    const d = (t.closest('[data-evd]') as HTMLElement).dataset.evd!;
+    buyEventItem(d).then(() => { audio.ui('buy'); renderCareer(); const m = career.querySelector('.cr-msg') as HTMLElement; m.textContent = `Novo item no inventário: ${itemLabel(d)}`; m.classList.add('on'); })
+      .catch((err: Error) => { audio.ui('deny'); renderCareer(); const m = career.querySelector('.cr-msg') as HTMLElement; m.textContent = err.message; m.classList.add('on', 'bad'); });
+  }
+});
 menu.querySelector('.skins')!.addEventListener('change', (e) => {
   const t = e.target as HTMLInputElement | HTMLSelectElement;
   if ((t as HTMLInputElement).dataset.ctr !== undefined && t instanceof HTMLInputElement) { withCounter = t.checked; renderSkins(); return; }
@@ -701,7 +759,7 @@ const acctMe = menu.querySelector('.acct-me') as HTMLElement;
 const acctLb = menu.querySelector('.acct-lb-list') as HTMLElement;
 /** perfil de outro jogador aberto pelo ranking (null = o próprio) */
 let viewing: Acc.PublicProfile | null = null;
-const tierBadge = (t: string) => `<span class="tier" style="--tc:${tierColor(t)}">${esc(t)}</span>`;
+const tierBadge = (t: string) => `<span class="tier" style="--tc:${tierColor(t)}" title="${tierIndex(t) ? `Patente ${tierIndex(t)} de 18` : 'Sem patente: jogue as partidas de colocação'}">${esc(t)}</span>`;
 
 function profileHtml(p: Acc.PublicProfile, mine: boolean) {
   const kd = p.deaths ? (p.kills / p.deaths).toFixed(2) : String(p.kills);
@@ -709,7 +767,7 @@ function profileHtml(p: Acc.PublicProfile, mine: boolean) {
   const hist = p.history.length ? p.history.map((h) => `<li class="r-${h.result}"><b>${h.result}</b><span>${esc(MODES[h.mode as ModeId]?.name ?? h.mode)} · ${esc(h.map)}</span><span>${h.k}/${h.d}</span><span>${h.delta ? (h.delta > 0 ? '+' : '') + h.delta : '—'}</span><small>${new Date(h.at).toLocaleDateString()}</small></li>`).join('')
     : '<li class="empty">Nenhuma partida online ainda</li>';
   return `<div class="acct-card">
-    <div class="acct-id"><div><small>${mine ? 'Sua conta' : 'Perfil'}</small><b>${esc(p.name)}</b></div>${tierBadge(p.tier)}</div>
+    <div class="acct-id"><div><small>${mine ? 'Sua conta' : 'Perfil'}</small><b>${esc(p.name)}</b>${p.level ? `<small>Nível ${p.level}${(p.medals ?? []).map((m) => ` <span style="color:${MEDAL_COLORS[m.tier]}" title="Medalha ${MEDAL_NAMES[m.tier]} ${m.year}">✪</span>`).join('')}</small>` : ''}</div>${tierBadge(p.tier)}</div>
     <div class="acct-rating"><b>${p.rating}</b><small>rating · pico ${p.peak}</small></div>
     <div class="acct-stats">
       <div><b>${p.matches}</b><small>Partidas</small></div><div><b>${wr}%</b><small>Vitórias</small></div><div><b>${kd}</b><small>K/D</small></div>
@@ -746,7 +804,7 @@ async function renderLeaderboard() {
     const top = await Acc.leaderboard();
     const me = Acc.account()?.name;
     acctLb.innerHTML = top.length ? `<table><thead><tr><th>#</th><th>Jogador</th><th>Rating</th><th>Partidas</th><th>K/D</th></tr></thead><tbody>${
-      top.map((r) => `<tr data-name="${esc(r.name)}" class="${r.name === me ? 'me' : ''}"><td>${r.pos}</td><td>${esc(r.name)} ${tierBadge(r.tier)}</td><td>${r.rating}</td><td>${r.matches}</td><td>${r.kd}</td></tr>`).join('')
+      top.map((r) => `<tr data-name="${esc(r.name)}" class="${r.name === me ? 'me' : ''}"><td>${r.pos}</td><td>${esc(r.name)} ${tierBadge(r.tier)}${r.level ? ` <small class="lvl">Nv ${r.level}</small>` : ''}</td><td>${r.rating}</td><td>${r.matches}</td><td>${r.kd}</td></tr>`).join('')
     }</tbody></table>` : '<p class="sk-note">Ninguém jogou partidas online com conta ainda.</p>';
   } catch (err) { acctLb.innerHTML = `<p class="sk-note">Ranking indisponível: ${esc((err as Error).message)}</p>`; }
 }
@@ -761,6 +819,7 @@ function openAccount() {
 
 Acc.onAccountChange(() => {
   if (current === 'scr-account') renderAccount();
+  if (current === 'scr-career') renderCareer();
   renderSkins();
   const nm = menu.querySelector('.tb-name');
   if (nm) nm.textContent = Acc.account()?.name ?? (settings.name || 'Jogador');

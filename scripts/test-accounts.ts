@@ -108,8 +108,13 @@ const eq2 = await call('POST', '/api/inv/equip', { slot: 'm4a1', uid: bit.u }, t
 ok(eq2.j.profile.inv.loadout.w.m4a1 === bit.u && !eq2.j.profile.inv.loadout.w.ak47, 'um item, uma arma');
 const sold = await call('POST', '/api/inv/sell', { uid: bit.u }, tk);
 ok(sold.code === 200 && sold.j.gain > 0 && !sold.j.profile.inv.items.length && !sold.j.profile.inv.loadout.w.m4a1, `vende e desequipa (+${sold.j.gain})`);
-const cl1 = await call('POST', '/api/claim-offline', { points: 250 }, tk);
+const evFail = await call('POST', '/api/event/buy', { def: 'ipe' }, tk);
+ok(evFail.code === 400 && evFail.j.error === 'Fichas insuficientes', 'evento: sem fichas');
+const stOff = { k: 15, d: 3, a: 2, adr: 100, hs: 40, mvp: 2, ud: 80, ef: 2, fk: 1, kw: { ak47: 15 } };
+const cl1 = await call('POST', '/api/claim-offline', { points: 250, mode: 'casual', won: true, rounds: 10, stat: stOff }, tk);
+ok(cl1.j.prog?.length >= 1 && cl1.j.profile.prog.level >= 1 && cl1.j.profile.prog.weekXp > 0, `XP contra bots na conta (${cl1.j.prog?.[0]})`);
 const cl2 = await call('POST', '/api/claim-offline', { points: 250 }, tk);
+ok((await call('GET', '/api/profile/duda')).j.level >= 1, 'nível no perfil público');
 ok(cl1.j.got === 250 && cl2.j.got === 50 && cl2.j.left === 0, `teto diário offline ${cl1.j.got}+${cl2.j.got}`);
 ok((await call('GET', '/api/leaderboard')).j.top.length >= 1, 'API leaderboard');
 const prof = await call('GET', '/api/profile/gui');
@@ -164,6 +169,52 @@ srv.close();
   ok(kn.c === 2, 'contador da faca');
   const bad = I.sanitizeInventory({ items: [{ u: 'ok12', d: 'tigre', w: 7, s: -3 }, { u: 'x', d: 'tigre' }, { u: 'zz99', d: 'lixo' }], loadout: { w: { ak47: 'ok12', knife: 'ok12' } } });
   ok(bad.items.length === 1 && bad.items[0].w === 1 && bad.items[0].s === 0 && bad.loadout.w.ak47 === 'ok12', 'inventário saneado (limites, ids inválidos)');
+}
+
+// ---- progressão: XP, bônus semanal, níveis, medalha, missões, teto offline, patente, evento
+{
+  const P = await import('../src/shared/progress');
+  const R = await import('../src/shared/ranks');
+  const I = await import('../src/shared/items');
+  const t0 = Date.UTC(2026, 11, 28, 12); // segunda-feira
+  const p = P.emptyProgress(t0);
+  ok(p.ev.missions.length === 3 && new Set(p.ev.missions.map((m) => m.id)).size === 3, `3 missões na semana ${p.week}: ${p.ev.missions.map((m) => m.id).join(',')}`);
+  ok(JSON.stringify(P.weekMissions('2026-W01').map((m) => m.id)) === JSON.stringify(P.weekMissions('2026-W01').map((m) => m.id)), 'missões da semana são as mesmas para todos');
+  const stat = { id: 1, n: 'x', tm: 'T' as const, bot: false, k: 20, d: 5, a: 4, adr: 120, hs: 50, mvp: 3, ud: 150, ef: 4, fk: 2, pts: 0, kw: { ak47: 12, glock: 4, knife: 1, awp: 3 } };
+  const base = P.matchXp({ mode: 'competitive', won: true, draw: false, stat, rounds: 20, offline: false });
+  const r1 = P.applyMatch(p, { mode: 'competitive', won: true, draw: false, stat, rounds: 20, offline: false }, t0);
+  const missXp = r1.missions.reduce((s2, m) => s2 + P.missionById(P.MISSIONS.find((x) => x.text === m.text)!.id)!.xp, 0);
+  ok(r1.xp === base * 2 + missXp, `bônus semanal dobra o XP (${base} → ${r1.xp - missXp})`);
+  ok(p.level >= 1 + Math.floor(r1.xp / P.XP_PER_LEVEL) && r1.reward === r1.levels * P.LEVEL_REWARD, `nível ${p.level}, +${r1.reward} pontos`);
+  for (let i = 0; i < 6; i++) P.applyMatch(p, { mode: 'competitive', won: true, draw: false, stat, rounds: 20, offline: false }, t0);
+  ok(p.weekXp > P.WEEKLY_BONUS, 'bônus semanal acaba');
+  const done1 = p.ev.done.length;
+  ok(done1 >= 1 && p.ev.stars === done1 && p.ev.coins > 0, `missões concluídas: ${done1}, fichas ${p.ev.coins}`);
+  P.applyMatch(p, { mode: 'competitive', won: true, draw: false, stat, rounds: 20, offline: false }, t0);
+  ok(p.ev.done.length === done1, 'missão concluída não conta de novo na mesma semana');
+  const nextWeek = t0 + 7 * 86400000;
+  P.rollProgress(p, nextWeek);
+  ok(p.week !== P.isoWeek(t0) && p.weekXp === 0 && p.ev.missions.every((m) => m.n === 0), 'semana nova: bônus e missões novos');
+  // medalha
+  const pm = P.emptyProgress(t0); pm.level = 40; pm.xp = 900;
+  const rr: any = { xp: 0, levels: 0, reward: 0, missions: [] };
+  P.addXp(pm, 200, rr, t0);
+  ok(pm.level === 1 && pm.medals.length === 1 && pm.medals[0].year === 2026 && rr.medal, 'passou do 40: medalha do ano e volta ao 1');
+  pm.level = 40; pm.xp = 999; P.addXp(pm, 1, rr, t0);
+  ok(pm.medals.length === 1 && pm.medals[0].tier === 1, 'segunda medalha do ano melhora a cor');
+  // offline: 70% e teto diário
+  const po = P.emptyProgress(t0);
+  let tot = 0; for (let i = 0; i < 20; i++) tot += P.matchXp({ mode: 'casual', won: true, draw: false, stat, rounds: 10, offline: true });
+  for (let i = 0; i < 20; i++) P.applyMatch(po, { mode: 'casual', won: true, draw: false, stat, rounds: 10, offline: true }, t0);
+  ok(po.offXp === P.OFFLINE_XP_DAY && tot > P.OFFLINE_XP_DAY, `teto diário de XP contra bots (${po.offXp})`);
+  // patentes
+  ok(R.TIERS.length === 18 && R.tierOf(1000, 0) === R.UNRANKED && R.tierOf(1000, 5) === 'Tamanduá I' && R.tierOf(2000) === 'Onça Lendária' && R.tierOf(0) === 'Tatu I', '18 patentes e colocação');
+  // evento
+  const pe = P.emptyProgress(t0); pe.ev.coins = 3;
+  ok(P.eventBuy(pe, 'ipe') === 'Fichas insuficientes' && typeof P.eventBuy(pe, 's-ev-arara') !== 'string' && pe.ev.coins === 0, 'troca de fichas');
+  ok(I.invBuy(I.emptyInventory(), 99999, 'ipe', Math.random) === 'Esse item só sai no evento' && I.invBuy(I.emptyInventory(), 99999, 'gr-ev-tucano', Math.random) === 'Esse item só sai no evento', 'item do evento não sai na loja');
+  ok(!(await import('../src/shared/skins')).skinsOfTier(4).some((x) => x.id === 'ipe'), 'pintura do evento fora do contrato de troca');
+  ok(P.sanitizeProgress({ level: 99, xp: -5, ev: { coins: 1e9, missions: [{ id: 'lixo', n: 3 }] } }).level === 40, 'progresso saneado');
 }
 
 // ---- WebSocket: partida ranqueada de verdade no servidor
@@ -223,6 +274,8 @@ room.match.phase = 'over';
 room.match.broadcast({ e: 'matchEnd', win: 'T', stats: room.match.matchStats(), hist: [] });
 const accA = await a1.c.wait((x) => x.t === 'account'), accB = await b1.c.wait((x) => x.t === 'account');
 ok(accA.ranked && accA.delta === 24 && accB.delta === -24 && accA.rating === 1024, `fim de partida: Elo ${accA.delta}/${accB.delta}`);
+ok(accA.tier === 'Sem patente' && A.accountByToken(tA)!.rankedPlayed === 1, 'colocação: sem patente depois de 1 ranqueada');
+ok(Array.isArray(accA.prog) && accA.prog[0].includes('XP') && accA.level >= 1, `XP pela rede: ${accA.prog?.[0]}`);
 ok(accA.pts >= 70 && accA.points === 150 + accA.pts, `pontos creditados (${accA.pts})`);
 ok(anaA.inv.items.find((x) => x.u === 'ctrak47x')?.c === 10, 'contador soma os abates da partida (7 + 3)');
 a1.c.ws.close(); b1.c.ws.close();

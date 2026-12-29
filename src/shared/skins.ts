@@ -26,6 +26,8 @@ export interface SkinDef {
   c: number[];
   /** faixa de desgaste possível (algumas pinturas não existem muito gastas) */
   wear?: [number, number];
+  /** só sai no evento (fichas); fica fora da loja e do contrato de troca */
+  ev?: boolean;
 }
 
 /** Preço base por raridade. */
@@ -77,12 +79,14 @@ export const SKINS: SkinDef[] = [
   S('esmeralda', 'Esmeralda', 5, 'marble', [0x0d4d2b, 0x7dffb0], [0, 0.5]),
   S('rubi', 'Rubi', 5, 'neon', [0xff1744], [0, 0.3]),
   S('prisma', 'Prisma', 5, 'hydro', [0x1a1a2e, 0xff6ec7, 0x7afcff], [0, 0.35]),
+  // evento
+  { ...S('ipe', 'Ipê Amarelo', 4, 'fade', [0x5a3b16, 0xf5c518, 0xfff3b0], [0, 0.45]), ev: true },
 ];
 
 const BY_ID = new Map(SKINS.map((s) => [s.id, s]));
 export const skinById = (id: string | undefined | null) => (id ? BY_ID.get(id) : undefined);
 export const isSkinId = (id: unknown): id is string => typeof id === 'string' && BY_ID.has(id);
-export const skinsOfTier = (t: number) => SKINS.filter((s) => s.tier === t);
+export const skinsOfTier = (t: number) => SKINS.filter((s) => s.tier === t && !s.ev);
 
 /** Faixas de desgaste com nomes próprios. */
 export const WEAR_RANGES: [number, string][] = [[0.07, 'Impecável'], [0.15, 'Pouco usada'], [0.38, 'Usada'], [0.45, 'Desgastada'], [1.01, 'Castigada']];

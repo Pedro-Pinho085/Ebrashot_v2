@@ -246,7 +246,7 @@ export type ServerMsg =
   | { t: 'started'; id: number; code: string; room: string; mode: ModeId; map: MapId; token: string }
   | { t: 'kicked'; reason: string }
   /** resultado da partida para a conta: pontos, variação de rating e o perfil atualizado */
-  | { t: 'account'; pts: number; delta: number; rating: number; tier: string; ranked: boolean; points: number; penalty?: number }
+  | { t: 'account'; pts: number; delta: number; rating: number; tier: string; ranked: boolean; points: number; penalty?: number; prog?: string[]; level?: number }
   | { t: 'spectating'; code: string; room: string; mode: ModeId; map: MapId; delay: number }
   | { t: 'snap'; s: Snapshot }
   | { t: 'pong'; ts: number }

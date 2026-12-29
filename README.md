@@ -120,12 +120,21 @@ Ao fim de cada partida você ganha pontos: 20 por jogar, +3 por abate, +1 por as
 
 Sem conta, pontos e itens ficam no navegador (a carteira antiga é convertida automaticamente). Com conta, ficam no servidor, que sorteia os itens, valida o que você equipa e conta os abates. Pontos de partidas contra bots (que rodam no navegador e o servidor não tem como conferir) entram na conta com teto de 300 por dia.
 
+### Carreira: nível, medalhas e evento
+
+Vale para convidado (salvo no navegador) e para conta (salvo no servidor). Tela **Carreira**.
+
+- **Nível 1 a 40**: cada partida dá XP (participação, abates, assistências, MVPs, vitória e dano de granada; contra bots rende 70%, com teto de 3000 XP por dia). Cada nível custa 1000 XP e paga 100 pontos de inventário.
+- **Bônus semanal**: os primeiros 2500 XP de cada semana valem em dobro (zera na segunda, 00:00 UTC).
+- **Medalha do ano**: passando do 40 você volta ao nível 1 e ganha a medalha do ano (Bronze); outra no mesmo ano melhora a cor (Prata, Ouro, Esmeralda, Rubi, Diamante). Aparece no perfil.
+- **Evento da temporada** (um por trimestre): 3 missões por semana, as mesmas para todos (abates com uma classe de arma, headshots, vitórias, MVPs, dano, flashes...). Cada missão dá XP, 1 estrela e fichas. As estrelas sobem a moeda do evento (Bronze → Prata 6 → Ouro 12 → Diamante 21) e as fichas trocam por itens que só saem no evento (adesivos, grafite, kit de música e a pintura Ipê Amarelo).
+
 ### Contas e ranking
 
 Na tela **Conta** dá para criar conta (nome e senha) e ver rating, faixa, estatísticas (K/D, headshot, ADR, MVPs, vitórias), as últimas 10 partidas e o ranking dos 50 melhores. Clique num nome do ranking para ver o perfil.
 
 - **Rating Elo**, começando em 1000. Valem rating Competitivo, Wingman e Resgate online, e só quando há jogadores com conta nos dois times: contra bots ou convidados a partida soma estatísticas e pontos, mas não mexe no rating. As 10 primeiras partidas mexem mais (calibração).
-- **Faixas:** Bronze (abaixo de 900), Prata, Ouro (1050+), Platina (1200+), Diamante (1350+), Mestre (1500+) e Lenda (1700+).
+- **18 patentes** (fauna brasileira), pelo rating: Tatu I–III, Quati I–III, Tamanduá I–III (a conta nova começa aqui), Lobo-guará I–II, Jaguatirica I–II, Sucuri, Gavião-real, Harpia, Onça-pintada e Onça Lendária (1680+). A patente só aparece depois de **5 partidas ranqueadas** (colocação).
 - **Abandono:** sair de uma ranqueada em andamento (sem voltar dentro dos 60 s de reconexão) custa 25 de rating, conta como derrota e bloqueia ranqueadas por 5 min. O bloqueio dobra a cada abandono em 24 h, até 2 h. Expulsão por votação não conta como abandono; expulsão por inatividade conta.
 - Convidados continuam podendo jogar tudo. Um convidado não pode usar o nome de uma conta (ganha um `~` no fim).
 - As senhas são guardadas com scrypt e os tokens de sessão só como hash. Login e cadastro têm limite de tentativas por IP.

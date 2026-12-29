@@ -806,3 +806,37 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .veto-side { display: flex; gap: 8px; align-items: center; }
 .veto-you { color: var(--muted); font-size: 13px; }
 @media (max-width: 640px) { .veto-maps { grid-template-columns: repeat(2, 1fr); } .veto-art { height: 40px; } }
+
+/* ---------------------------------------------------------------- carreira */
+.career { display: grid; grid-template-columns: minmax(300px, 460px) minmax(320px, 560px); gap: 18px; align-items: start; justify-content: center; }
+.cr-col { display: flex; flex-direction: column; gap: 14px; }
+.cr-card { background: var(--panel); border: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.cr-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cr-h b { font-size: 17px; } .cr-h small { color: var(--muted); font-size: 12px; }
+.cr-rank { display: flex; gap: 14px; align-items: center; --tc: #7d8790; }
+.cr-rank small { display: block; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+.cr-rank b { font-size: 22px; color: var(--tc); display: block; }
+.cr-rank span { color: var(--muted); font-size: 12px; }
+.cr-ins { width: 64px; height: 64px; flex: none; display: grid; place-items: center; font-size: 18px; letter-spacing: -2px; color: var(--tc); border: 2px solid var(--tc);
+  background: radial-gradient(circle, color-mix(in srgb, var(--tc) 30%, transparent), transparent 70%); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.cr-ladder { display: grid; grid-template-columns: repeat(18, 1fr); gap: 2px; }
+.cr-ladder i { height: 8px; opacity: .35; } .cr-ladder i.on { opacity: 1; outline: 2px solid #fff; }
+.cr-bar { position: relative; height: 18px; background: rgba(255, 255, 255, .06); overflow: hidden; display: flex; align-items: center; }
+.cr-bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #3d8bfd, #6fd0ff); }
+.cr-bar span { position: relative; font-size: 11px; font-weight: 700; padding: 0 6px; line-height: 1; }
+.cr-bar.sm { height: 15px; }
+.cr-medals { display: flex; gap: 8px; flex-wrap: wrap; }
+.cr-medal { display: flex; flex-direction: column; align-items: center; font-size: 26px; color: var(--mc); text-shadow: 0 0 8px color-mix(in srgb, var(--mc) 60%, transparent); }
+.cr-medal small { font-size: 10px; color: var(--muted); }
+.cr-coin { display: flex; align-items: center; gap: 10px; --cc: #b0773f; }
+.cr-coin .coin { font-size: 34px; color: var(--cc); text-shadow: 0 0 10px var(--cc); }
+.cr-coin small { display: block; color: var(--muted); font-size: 12px; }
+.cr-fichas { margin-left: auto; font-weight: 800; color: #f2c14e; }
+.cr-missions { display: flex; flex-direction: column; gap: 8px; }
+.cr-miss { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: rgba(255, 255, 255, .03); border-left: 3px solid #3d8bfd; }
+.cr-miss small { display: block; color: var(--muted); font-size: 11px; }
+.cr-miss.done { border-left-color: #7bd88f; } .cr-miss.done .cr-bar i { background: #3fae5a; }
+.cr-shop { display: flex; flex-direction: column; gap: 6px; }
+.cr-shop .sk-card { cursor: default; }
+small.lvl { color: var(--muted); font-size: 11px; }
+@media (max-width: 860px) { .career { grid-template-columns: 1fr; } }

@@ -150,7 +150,7 @@ class Room {
     const res = recordMatch(this.cfg.mode, this.cfg.map, ev.win, parts, ev.hist?.length ?? 1, podium);
     for (const pt of parts) {
       const r = res.get(pt.account.key);
-      if (r) send(pt.c.ws, { t: 'account', pts: r.pts, delta: r.delta, rating: r.rating, tier: r.tier, ranked: r.ranked, points: pt.account.points });
+      if (r) send(pt.c.ws, { t: 'account', pts: r.pts, delta: r.delta, rating: r.rating, tier: r.tier, ranked: r.ranked, points: pt.account.points, prog: r.prog, level: r.level });
     }
   }
 

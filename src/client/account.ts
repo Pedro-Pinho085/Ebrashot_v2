@@ -1,6 +1,7 @@
 // Conta do jogador no servidor: login, perfil, ranking e carteira de skins.
 // O token fica no localStorage junto com o endereço do servidor que o emitiu.
 import type { Inventory } from '../shared/items';
+import type { MatchInfo, Medal, Progress } from '../shared/progress';
 
 // mesmo padrão de net.ts (sem importar de lá para não criar ciclo de módulos)
 const defaultServerUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -10,10 +11,10 @@ export interface PublicProfile {
   name: string; rating: number; peak: number; tier: string;
   matches: number; wins: number; losses: number; draws: number;
   kills: number; deaths: number; assists: number; hs: number; mvps: number; adr: number;
-  created: number; history: MatchRow[];
+  created: number; history: MatchRow[]; level?: number; medals?: Medal[];
 }
-export interface Profile extends PublicProfile { points: number; inv: Inventory; cooldown: number }
-export interface LbRow { pos: number; name: string; rating: number; tier: string; matches: number; wins: number; kd: number }
+export interface Profile extends PublicProfile { points: number; inv: Inventory; prog?: Progress; cooldown: number }
+export interface LbRow { pos: number; name: string; rating: number; tier: string; level?: number; matches: number; wins: number; kd: number }
 
 const KEY = 'ebrashot.account.v1';
 interface Saved { base: string; token: string; profile: Profile }
@@ -90,11 +91,12 @@ export async function invApi<T = object>(op: string, body: object): Promise<T> {
   return r;
 }
 /** Credita pontos de uma partida contra bots (o servidor tem teto diário). */
-export async function claimOffline(points: number, kills?: Partial<Record<string, number>>) {
-  const r = await api<{ got: number; left: number; profile: Profile }>('POST', '/api/claim-offline', { points, kw: kills });
+export async function claimOffline(points: number, kills?: Partial<Record<string, number>>, info?: Omit<MatchInfo, 'offline'>) {
+  const r = await api<{ got: number; left: number; prog?: string[]; profile: Profile }>('POST', '/api/claim-offline', { points, kw: kills, ...(info ?? {}) });
   setProfile(r.profile);
   return r;
 }
+export const eventBuyOnline = (def: string) => api<{ profile: Profile }>('POST', '/api/event/buy', { def }).then((r) => setProfile(r.profile));
 /** Atualização que chega pelo WebSocket no fim da partida. */
 export function applyMatchResult(points: number, rating: number, tier: string) {
   const p = account();

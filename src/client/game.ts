@@ -8,7 +8,7 @@ import {
   type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer, throwParams,
 } from '../shared/player';
 import { type GrenadeProj, stepGrenade } from '../shared/grenades';
-import type { GameEvent, GrenadeNet, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
+import type { GameEvent, GrenadeNet, MatchStat, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
 import { type BuyItemId, type GrenadeId, type WeaponId, CLASSIC_GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, isClassicNade, patternAt, priceFor, shotSound } from '../shared/weapons';
 import { World } from '../shared/world';
 import type { GameAudio } from './audio';
@@ -27,10 +27,10 @@ import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite,
 import { ViewModel } from './render/viewmodel';
 import { type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
 import { type SkinWallet, loadWallet, payMatch, walletSpecs } from './skinStore';
+import { applyLocalMatch } from './progressStore';
 import { makeSpray } from './render/decals';
 import { musicById } from '../shared/items';
-import type { WeaponId as WId } from '../shared/weapons';
-import { account, applyMatchResult, claimOffline } from './account';
+import { account, applyMatchResult, claimOffline, refresh as refreshAccount } from './account';
 import { enterGameFullscreen } from './keyGuard';
 import { matchPoints } from '../shared/skins';
 
@@ -302,6 +302,8 @@ export class Game {
       if (m.penalty) return; // abandono: a conexão já está fechando
       const rk = m.ranked ? ` · rating ${m.rating} (${m.delta >= 0 ? '+' : ''}${m.delta})${m.tier ? ` ${m.tier}` : ''}` : '';
       this.hud.feedMsg(`+${m.pts} pontos de skin${rk}`);
+      for (const l of m.prog ?? []) this.hud.feedMsg(l);
+      void refreshAccount(); // inventário/progresso novos (contador, nível, missões)
     };
     this.conn.onStatus = (st) => {
       if (st === 'reconnecting') {
@@ -903,7 +905,7 @@ export class Game {
       }
       case 'matchEnd': {
         const me = this.snap?.players.find((p) => p.id === this.snap?.you);
-        this.payout(e.win, e.stats?.find((x) => x.id === you)?.kw);
+        this.payout(e.win, e.stats?.find((x) => x.id === you), e.hist?.length ?? 1);
         if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
         else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
         if (e.stats) {
@@ -1371,7 +1373,8 @@ export class Game {
   }
 
   /** Paga os pontos de skin ao fim da partida. */
-  private payout(win: string, kills?: Partial<Record<WId, number>>) {
+  private payout(win: string, stat?: MatchStat, rounds = 1) {
+    const kills = stat?.kw;
     // online com conta o servidor paga (e avisa por onAccount); treino não paga
     if (this.mode.practice || (!this.conn.offline && account())) return;
     const snap = this.snap;
@@ -1386,12 +1389,14 @@ export class Game {
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
     if (account()) {
       // contra bots com conta: credita na conta (o servidor limita por dia, já que não tem como conferir)
-      claimOffline(pts, kills).then((r) => this.hud.feedMsg(r.got ? `+${r.got} pontos na conta` : 'Limite diário de pontos contra bots atingido'))
+      const info = stat ? { mode: this.mode.id, won, draw: win === 'draw', stat, rounds } : undefined;
+      claimOffline(pts, kills, info).then((r) => { this.hud.feedMsg(r.got ? `+${r.got} pontos na conta` : 'Limite diário de pontos contra bots atingido'); for (const l of r.prog ?? []) this.hud.feedMsg(l); })
         .catch((err: Error) => this.hud.feedMsg(`Pontos não creditados: ${err.message}`));
       return;
     }
     if (payMatch(this.wallet, `${this.sessionKey}:${this.matchesEnded++}`, pts, kills)) {
       this.hud.feedMsg(`+${pts} pontos de skin (total ${this.wallet.points})`);
+      if (stat) for (const l of applyLocalMatch({ mode: this.mode.id, won, draw: win === 'draw', stat, rounds, offline: this.conn.offline }, this.wallet)) this.hud.feedMsg(l);
     }
   }
 

@@ -77,6 +77,9 @@ export const STICKERS: StickerDef[] = [
   ST('hs', 'Headshot', 2, 'banner', '#b71c1c', '#ffffff', 'HEADSHOT', 'skull'),
   ST('brasil', 'Brasil', 1, 'banner', '#1f8a3a', '#f2cf1a', 'BRASIL', 'star'),
   ST('ouro', 'Ebrashot Dourado', 3, 'banner', '#2b2000', '#ffd54f', 'EBRASHOT', 'crown'),
+  // evento (só por fichas)
+  ST('ev-ipe', 'Ipê', 2, 'circle', '#3e2a10', '#f5c518', '', 'leaf'),
+  ST('ev-arara', 'Arara-azul', 1, 'shield', '#0d2a5c', '#4fc3f7', '', 'bird'),
 ];
 export interface GraffitiDef { id: string; name: string; price: number; icon: Emblem; color: string; text: string }
 const GR = (id: string, name: string, icon: Emblem, color: string, text = ''): GraffitiDef => ({ id: 'gr-' + id, name, icon, color, text, price: 150 });
@@ -85,6 +88,7 @@ export const GRAFFITI: GraffitiDef[] = [
   GR('raio', 'Raio', 'bolt', '#ffeb3b'), GR('coracao', 'Coração', 'heart', '#ff1744'), GR('alvo', 'Alvo', 'target', '#ff5252'),
   GR('fogo', 'Fogo', 'flame', '#ff6d00'), GR('onca', 'Pegada', 'paw', '#ffb300'), GR('ez', 'Fácil', 'none', '#00e5ff', 'EZ'),
   GR('tchau', 'Tchau', 'none', '#e040fb', 'TCHAU'), GR('olho', 'De Olho', 'eye', '#40c4ff'), GR('cafe', 'Pausa pro Café', 'cup', '#bcaaa4'),
+  GR('ev-tucano', 'Tucano', 'bird', '#ff9800'),
 ];
 
 // ------------------------------------------------------------------ kits de música (sintetizados no navegador)
@@ -99,6 +103,7 @@ export const MUSIC: MusicDef[] = [
   MU('forro', 'Sanfona', 233, [0, 2, 4, 5, 7, 9, 10, 12], 'square', 1.2, true, 900),
   MU('metal', 'Distorção', 165, [0, 1, 5, 7, 8, 12], 'sawtooth', 1.5, true, 900),
   MU('cristal', 'Cristal', 330, [0, 4, 7, 9, 12, 16], 'sine', 1.05, false, 900),
+  MU('ev-viola', 'Viola Caipira', 196, [0, 2, 4, 5, 7, 9, 12], 'triangle', 0.95, true, 900),
 ];
 
 // ------------------------------------------------------------------ catálogo
@@ -220,9 +225,22 @@ export function makeItem(d: string, rng: Rng, counter = false): Item | null {
 }
 
 // ------------------------------------------------------------------ operações (retornam mensagem de erro ou null)
+/** Itens do evento: só por fichas (ids com "ev-" ou pintura marcada). */
+export const isEventDef = (d: string) => d.includes('ev-') || !!skinById(d)?.ev;
+
+/** Entrega um item sem cobrar pontos (recompensa do evento). */
+export function invGrant(inv: Inventory, d: string, rng: Rng): Item | string {
+  if (inv.items.length >= MAX_ITEMS) return 'Inventário cheio (venda alguns itens)';
+  const it = makeItem(d, rng);
+  if (!it) return 'Item inválido';
+  inv.items.push(it);
+  return it;
+}
+
 export function invBuy(inv: Inventory, points: number, d: string, rng: Rng, counter = false): { item: Item; cost: number } | string {
   const k = kindOf(d);
   if (!k) return 'Item inválido';
+  if (isEventDef(d)) return 'Esse item só sai no evento';
   if (k === 'music' && inv.items.some((x) => x.d === d)) return 'Você já tem esse kit';
   if (k === 'graffiti' && inv.items.some((x) => x.d === d)) return 'Você já tem esse grafite';
   if (inv.items.length >= MAX_ITEMS) return 'Inventário cheio (venda alguns itens)';

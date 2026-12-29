@@ -11,9 +11,10 @@ import type { MatchStat } from '../src/shared/protocol';
 import { matchPoints } from '../src/shared/skins';
 import {
   type Inventory, emptyInventory, invAddKills, invApplySticker, invBuy, invEquip, invScrape, invSell, invTradeUp, isEquipSlot,
-  loadoutSpecs, migrateOldSkins, sanitizeInventory,
+  invGrant, loadoutSpecs, migrateOldSkins, sanitizeInventory,
 } from '../src/shared/items';
-import { RANKED_MODES, START_RATING, tierOf } from '../src/shared/ranks';
+import { PLACEMENT, RANKED_MODES, START_RATING, tierOf } from '../src/shared/ranks';
+import { type MatchInfo, type Progress, applyMatch, eventBuy, progressSummary, rollProgress, sanitizeProgress } from '../src/shared/progress';
 
 export interface MatchRecord { at: number; mode: ModeId; map: string; result: 'V' | 'D' | 'E'; k: number; d: number; delta: number; pts: number }
 
@@ -32,6 +33,10 @@ export interface Account {
   points: number;
   /** inventário de cosméticos (itens com desgaste/semente/contador) e o que está equipado */
   inv: Inventory;
+  /** nível/XP, medalhas e evento da temporada */
+  prog: Progress;
+  /** partidas ranqueadas jogadas (patente só depois da colocação) */
+  rankedPlayed: number;
   /** formato antigo (antes do inventário): migrado ao carregar */
   owned?: string[];
   equip?: Partial<Record<string, string>>;
@@ -141,6 +146,9 @@ export async function initAccounts(opts: { pool?: PgLike; dir?: string } = {}) {
     // contas de antes do inventário: cada skin comprada vira um item (desgaste mínimo), equipadas continuam equipadas
     if (!a.inv) { a.inv = migrateOldSkins(a.owned ?? [], a.equip ?? {}, Math.random); delete a.owned; delete a.equip; store.save(a); }
     else a.inv = sanitizeInventory(a.inv);
+    a.prog = sanitizeProgress(a.prog);
+    // contas de antes da colocação: quem já saiu do rating inicial é considerado colocado
+    if (typeof a.rankedPlayed !== 'number') a.rankedPlayed = a.rating !== START_RATING ? PLACEMENT : 0;
     accounts.set(a.key, a);
     for (const t of a.tokens) byToken.set(t, a);
   }
@@ -188,7 +196,7 @@ export async function register(name: unknown, password: unknown): Promise<{ toke
     name: name.trim(), key, salt, hash, tokens: [], created: Date.now(),
     rating: START_RATING, peak: START_RATING, matches: 0, wins: 0, losses: 0, draws: 0,
     kills: 0, deaths: 0, assists: 0, hs: 0, mvps: 0, dmg: 0, rounds: 0,
-    points: 150, inv: emptyInventory(), abandons: [], cooldownUntil: 0, offlineDay: '', offlineToday: 0, history: [],
+    points: 150, inv: emptyInventory(), prog: sanitizeProgress(null), rankedPlayed: 0, abandons: [], cooldownUntil: 0, offlineDay: '', offlineToday: 0, history: [],
   };
   accounts.set(key, a);
   const token = newToken(a);
@@ -215,12 +223,13 @@ export function logout(a: Account, token: string) {
 
 /** Dados que só o dono vê. */
 export function privateProfile(a: Account) {
-  return { ...publicProfile(a), points: a.points, inv: a.inv, cooldown: Math.max(0, Math.ceil((a.cooldownUntil - Date.now()) / 1000)) };
+  rollProgress(a.prog); // semana nova: missões novas mesmo sem jogar
+  return { ...publicProfile(a), points: a.points, inv: a.inv, prog: a.prog, cooldown: Math.max(0, Math.ceil((a.cooldownUntil - Date.now()) / 1000)) };
 }
 
 export function publicProfile(a: Account) {
   return {
-    name: a.name, rating: Math.round(a.rating), peak: Math.round(a.peak), tier: tierOf(a.rating),
+    name: a.name, rating: Math.round(a.rating), peak: Math.round(a.peak), tier: tierOf(a.rating, a.rankedPlayed), level: a.prog.level, medals: a.prog.medals,
     matches: a.matches, wins: a.wins, losses: a.losses, draws: a.draws,
     kills: a.kills, deaths: a.deaths, assists: a.assists, hs: a.kills ? Math.round((a.hs / a.kills) * 100) : 0, mvps: a.mvps,
     adr: a.rounds ? Math.round(a.dmg / a.rounds) : 0, created: a.created, history: a.history,
@@ -232,7 +241,20 @@ export function leaderboard(n = 50) {
     .filter((a) => a.matches > 0)
     .sort((x, y) => y.rating - x.rating || y.wins - x.wins)
     .slice(0, n)
-    .map((a, i) => ({ pos: i + 1, name: a.name, rating: Math.round(a.rating), tier: tierOf(a.rating), matches: a.matches, wins: a.wins, kd: a.deaths ? +(a.kills / a.deaths).toFixed(2) : a.kills }));
+    .map((a, i) => ({ pos: i + 1, name: a.name, rating: Math.round(a.rating), tier: tierOf(a.rating, a.rankedPlayed), level: a.prog.level, matches: a.matches, wins: a.wins, kd: a.deaths ? +(a.kills / a.deaths).toFixed(2) : a.kills }));
+}
+
+/** Partida contra bots declarada pelo navegador: só os números, com limites. */
+function offlineInfo(b: Record<string, unknown>): MatchInfo | null {
+  const st = b.stat as Record<string, unknown> | undefined;
+  if (!st || typeof st !== 'object' || typeof b.mode !== 'string') return null;
+  const n = (v: unknown, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(hi, Math.floor(v))) : 0);
+  const kw: Record<string, number> = {};
+  if (st.kw && typeof st.kw === 'object') for (const [w, x] of Object.entries(st.kw as Record<string, unknown>).slice(0, 40)) kw[w] = n(x, 80);
+  return {
+    mode: b.mode as MatchInfo['mode'], won: b.won === true, draw: b.draw === true, rounds: n(b.rounds, 40) || 1, offline: true,
+    stat: { id: 0, n: '', tm: 'T', bot: false, k: n(st.k, 80), d: n(st.d, 80), a: n(st.a, 80), adr: n(st.adr, 300), hs: n(st.hs, 100), mvp: n(st.mvp, 30), ud: n(st.ud, 2000), ef: n(st.ef, 60), fk: n(st.fk, 30), pts: 0, kw },
+  };
 }
 
 // ------------------------------------------------------------------ partidas
@@ -246,7 +268,7 @@ export function recordMatch(mode: ModeId, map: string, win: Team | 'draw', parts
   const ranked = RANKED_MODES.includes(mode) && parts.some((p) => p.team === 'T') && parts.some((p) => p.team === 'CT');
   const avg = (t: Team) => { const l = parts.filter((p) => p.team === t); return l.reduce((s, p) => s + p.account.rating, 0) / Math.max(1, l.length); };
   const rT = avg('T'), rCT = avg('CT');
-  const out = new Map<string, { delta: number; pts: number; rating: number; tier: string; ranked: boolean }>();
+  const out = new Map<string, { delta: number; pts: number; rating: number; tier: string; ranked: boolean; prog: string[]; level: number }>();
   for (const p of parts) {
     const a = p.account, st = p.stat;
     const podium = ffaPodium?.get(a.key) ?? 0;
@@ -260,12 +282,19 @@ export function recordMatch(mode: ModeId, map: string, win: Team | 'draw', parts
       delta = Math.round(k * ((won ? 1 : draw ? 0.5 : 0) - exp));
       a.rating = Math.max(100, a.rating + delta);
       a.peak = Math.max(a.peak, a.rating);
+      a.rankedPlayed++;
     }
     const pts = matchPoints({ won, draw, kills: st?.k ?? 0, assists: st?.a ?? 0, offline: false, podium });
     a.points += pts;
     a.matches++;
     if (won) a.wins++; else if (draw) a.draws++; else a.losses++;
     if (st?.kw) invAddKills(a.inv, st.kw);
+    let prog: string[] = [];
+    if (st) {
+      const r = applyMatch(a.prog, { mode, won, draw, stat: st, rounds, offline: false });
+      a.points += r.reward;
+      prog = progressSummary(r, a.prog);
+    }
     if (st) {
       a.kills += st.k; a.deaths += st.d; a.assists += st.a; a.mvps += st.mvp;
       a.hs += Math.round((st.k * st.hs) / 100); // MatchStat traz % de headshot
@@ -274,7 +303,7 @@ export function recordMatch(mode: ModeId, map: string, win: Team | 'draw', parts
     a.history.unshift({ at: Date.now(), mode, map, result: won ? 'V' : draw ? 'E' : 'D', k: st?.k ?? 0, d: st?.d ?? 0, delta, pts });
     a.history = a.history.slice(0, 10);
     persist(a);
-    out.set(a.key, { delta, pts, rating: Math.round(a.rating), tier: tierOf(a.rating), ranked });
+    out.set(a.key, { delta, pts, rating: Math.round(a.rating), tier: tierOf(a.rating, a.rankedPlayed), ranked, prog, level: a.prog.level });
   }
   return out;
 }
@@ -345,6 +374,16 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, path:
     if (!me) return json(res, 401, { error: 'Entre na sua conta' }), true;
     if (route === 'GET /api/me') return json(res, 200, privateProfile(me)), true;
     if (route === 'POST /api/logout') { logout(me, bearer); return json(res, 200, { ok: true }), true; }
+    if (route === 'POST /api/event/buy') {
+      const b = await readBody(req);
+      const d = String(b.def ?? '');
+      if (me.inv.items.length >= 300) return json(res, 400, { error: 'Inventário cheio (venda alguns itens)' }), true;
+      const r = eventBuy(me.prog, d);
+      if (typeof r === 'string') return json(res, 400, { error: r }), true;
+      const it = invGrant(me.inv, d, Math.random);
+      persist(me);
+      return json(res, 200, { item: it, profile: privateProfile(me) }), true;
+    }
     if (req.method === 'POST' && path.startsWith('/api/inv/')) {
       const b = await readBody(req);
       const op = path.slice('/api/inv/'.length);
@@ -397,8 +436,12 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, path:
         for (const [w, n] of Object.entries(b.kw as Record<string, unknown>).slice(0, 40)) if (typeof n === 'number' && Number.isFinite(n)) kw[w] = Math.max(0, Math.min(60, Math.floor(n)));
         invAddKills(me.inv, kw);
       }
+      // XP e missões contra bots (rende 70% e tem teto diário próprio, ver progress.ts)
+      let prog: string[] = [];
+      const info = offlineInfo(b);
+      if (info) { const r = applyMatch(me.prog, info); me.points += r.reward; prog = progressSummary(r, me.prog); }
       persist(me);
-      return json(res, 200, { got, left: OFFLINE_DAILY_CAP - me.offlineToday, profile: privateProfile(me) }), true;
+      return json(res, 200, { got, left: OFFLINE_DAILY_CAP - me.offlineToday, prog, profile: privateProfile(me) }), true;
     }
     return json(res, 404, { error: 'Rota desconhecida' }), true;
   } catch (e) {
