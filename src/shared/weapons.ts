@@ -2,6 +2,8 @@ import type { Team } from './constants';
 
 export type WeaponId =
   | 'knife' | 'zeus'
+  // armas brancas alternativas (ocupam o lugar da faca) e escudo balístico
+  | 'axe' | 'hammer' | 'wrench' | 'fists' | 'shield'
   // pistolas
   | 'glock' | 'usp' | 'p2000' | 'p250' | 'elite' | 'tec9' | 'fiveseven' | 'cz75' | 'deagle' | 'r8'
   // submetralhadoras
@@ -14,16 +16,23 @@ export type WeaponId =
   | 'ssg08' | 'awp' | 'g3sg1' | 'scar20'
   // granadas e objetivo
   | 'he' | 'flash' | 'smoke' | 'molotov' | 'decoy'
+  // equipamento extra (tecla 4, junto das granadas): bola de neve, granada de rastreio, mina de impulso,
+  // carga de demolição e injeção de cura
+  | 'snowball' | 'tag' | 'bump' | 'breach' | 'health'
   | 'c4';
 
-export type GrenadeId = 'he' | 'flash' | 'smoke' | 'molotov' | 'decoy';
-export const GRENADES: GrenadeId[] = ['he', 'flash', 'smoke', 'molotov', 'decoy'];
+export type GrenadeId = 'he' | 'flash' | 'smoke' | 'molotov' | 'decoy' | 'snowball' | 'tag' | 'bump' | 'breach' | 'health';
+export const GRENADES: GrenadeId[] = ['he', 'flash', 'smoke', 'molotov', 'decoy', 'tag', 'snowball', 'bump', 'breach', 'health'];
+/** As 5 granadas clássicas (contam no limite de 4); o resto é equipamento extra com limite próprio. */
+export const CLASSIC_GRENADES: GrenadeId[] = ['he', 'flash', 'smoke', 'molotov', 'decoy'];
+/** Itens do slot 3 que não são arremessados como granada comum. */
+export const isClassicNade = (g: GrenadeId) => (CLASSIC_GRENADES as string[]).includes(g);
 
 /** 0 primária, 1 secundária, 2 faca/zeus, 3 granadas, 4 C4 */
 export type Slot = 0 | 1 | 2 | 3 | 4;
 
 /** Categoria da arma (decide loja, poses, sons, recompensa padrão e comportamento dos bots). */
-export type WeaponClass = 'knife' | 'zeus' | 'pistol' | 'smg' | 'shotgun' | 'lmg' | 'rifle' | 'sniper' | 'grenade' | 'c4';
+export type WeaponClass = 'knife' | 'shield' | 'zeus' | 'pistol' | 'smg' | 'shotgun' | 'lmg' | 'rifle' | 'sniper' | 'grenade' | 'c4';
 
 export interface SpreadDef {
   stand: number; crouch: number; move: number; air: number;
@@ -67,6 +76,15 @@ export interface WeaponDef {
   altMode?: 'silencer' | 'burst';
   /** rajada: intervalo entre as balas, espera depois da rajada e imprecisão extra */
   burst?: { interval: number; cooldown: number; spread: number };
+  /** armas brancas: dano (de frente/pelas costas) do golpe leve e do pesado, intervalos e alcances */
+  melee?: MeleeDef;
+}
+
+export interface MeleeDef {
+  light: number; lightBack: number; heavy: number; heavyBack: number;
+  lightT: number; heavyT: number; lightRange: number; heavyRange: number;
+  /** empurrão na vítima (m/s), usado pelo escudo */
+  push?: number;
 }
 
 export interface WeaponSound { pitch: number; len: number; gain: number; suppressed?: boolean; boom?: number }
@@ -140,10 +158,16 @@ function gun(id: WeaponId, name: string, cls: WeaponClass, o: Partial<WeaponDef>
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  knife: {
-    id: 'knife', name: 'Faca', cls: 'knife', slot: 2, price: 0, team: null, damage: 34, armorPen: 0.85, rangeMod: 1, range: 1.7,
-    fireInterval: 0.4, auto: true, mag: 0, reserve: 0, reloadTime: 0, deployTime: 0.5, speed: 250 * U, killReward: 1500,
-    penetration: 0, spread: NONE, pattern: [[0, 0]], recoilRecover: 10, kick: 0, sound: { pitch: 1, len: 0.15, gain: 0.4 },
+  knife: melee('knife', 'Faca', 0, 250, 0.5, { light: 34, lightBack: 90, heavy: 65, heavyBack: 180, lightT: 0.42, heavyT: 1.0, lightRange: 1.75, heavyRange: 1.5 }),
+  // mais lentas e mais fortes que a faca; os punhos são rápidos e fracos
+  axe: melee('axe', 'Machado', 300, 235, 0.8, { light: 58, lightBack: 116, heavy: 92, heavyBack: 200, lightT: 0.9, heavyT: 1.45, lightRange: 1.95, heavyRange: 1.8 }),
+  hammer: melee('hammer', 'Martelo', 300, 235, 0.8, { light: 50, lightBack: 100, heavy: 105, heavyBack: 200, lightT: 0.85, heavyT: 1.55, lightRange: 1.85, heavyRange: 1.7 }),
+  wrench: melee('wrench', 'Chave Inglesa', 200, 240, 0.7, { light: 44, lightBack: 90, heavy: 76, heavyBack: 180, lightT: 0.68, heavyT: 1.2, lightRange: 1.85, heavyRange: 1.7 }),
+  fists: melee('fists', 'Punhos', 0, 255, 0.3, { light: 16, lightBack: 32, heavy: 32, heavyBack: 64, lightT: 0.34, heavyT: 0.8, lightRange: 1.4, heavyRange: 1.3 }),
+  // escudo balístico: na mão bloqueia tiros de frente (menos nas pernas) e golpeia; nas costas protege o tronco por trás
+  shield: {
+    ...melee('shield', 'Escudo Balístico', 1100, 200, 1.0, { light: 24, lightBack: 24, heavy: 38, heavyBack: 38, lightT: 0.7, heavyT: 1.2, lightRange: 1.6, heavyRange: 1.6, push: 5 }),
+    cls: 'shield', slot: 0, team: 'CT', killReward: 600,
   },
   zeus: {
     id: 'zeus', name: 'Zeus x27', cls: 'zeus', slot: 2, price: 200, team: null, damage: 500, armorPen: 1, rangeMod: 1, range: 4.6,
@@ -334,12 +358,26 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   smoke: grenade('smoke', 'Smoke', 300),
   molotov: grenade('molotov', 'Molotov', 400),
   decoy: grenade('decoy', 'Decoy', 50),
+  snowball: grenade('snowball', 'Bola de Neve', 10),
+  tag: grenade('tag', 'Granada de Rastreio', 300),
+  bump: grenade('bump', 'Mina de Impulso', 400),
+  breach: grenade('breach', 'Carga de Demolição', 500),
+  health: { ...grenade('health', 'Injeção de Cura', 400), deployTime: 0.4 },
   c4: {
     id: 'c4', name: 'C4', cls: 'c4', slot: 4, price: 0, team: 'T', damage: 0, armorPen: 0, rangeMod: 1, range: 0, fireInterval: 0.5,
     auto: true, mag: 0, reserve: 0, reloadTime: 0, deployTime: 0.6, speed: 250 * U, killReward: 300, penetration: 0,
     spread: NONE, pattern: [[0, 0]], recoilRecover: 10, kick: 0, sound: { pitch: 1, len: 0.1, gain: 0.3 },
   },
 };
+
+function melee(id: WeaponId, name: string, price: number, speedU: number, deploy: number, m: MeleeDef): WeaponDef {
+  return {
+    id, name, cls: 'knife', slot: 2, price, team: null, damage: m.light, armorPen: 0.85, rangeMod: 1, range: m.lightRange,
+    fireInterval: m.lightT, auto: true, mag: 0, reserve: 0, reloadTime: 0, deployTime: deploy, speed: speedU * U, killReward: 1500,
+    penetration: 0, spread: NONE, pattern: [[0, 0]], recoilRecover: 10, kick: 0,
+    sound: { pitch: id === 'fists' ? 0.7 : id === 'knife' ? 1 : 0.6, len: 0.15, gain: 0.4 }, melee: m,
+  };
+}
 
 function grenade(id: GrenadeId, name: string, price: number): WeaponDef {
   return {
@@ -349,14 +387,24 @@ function grenade(id: GrenadeId, name: string, price: number): WeaponDef {
   };
 }
 
-export const MAX_GRENADES: Record<GrenadeId, number> = { he: 1, flash: 2, smoke: 1, molotov: 1, decoy: 1 };
+export const MAX_GRENADES: Record<GrenadeId, number> = { he: 1, flash: 2, smoke: 1, molotov: 1, decoy: 1, snowball: 3, tag: 1, bump: 3, breach: 3, health: 2 };
+/** Limite das granadas clássicas somadas (o equipamento extra tem só o limite próprio). */
 export const MAX_GRENADES_TOTAL = 4;
-export const emptyNades = (): Record<GrenadeId, number> => ({ he: 0, flash: 0, smoke: 0, molotov: 0, decoy: 0 });
+export const emptyNades = (): Record<GrenadeId, number> => ({ he: 0, flash: 0, smoke: 0, molotov: 0, decoy: 0, snowball: 0, tag: 0, bump: 0, breach: 0, health: 0 });
+/** Quantas unidades vêm por compra (a carga de demolição vem em pacote de 3, as minas também). */
+export const BUY_COUNT: Partial<Record<GrenadeId, number>> = { breach: 3, bump: 3, snowball: 3 };
+/** Arma branca? (faca e alternativas) */
+export const isMelee = (id: WeaponId) => WEAPONS[id].cls === 'knife';
+export const MELEES: WeaponId[] = ['knife', 'axe', 'hammer', 'wrench', 'fists'];
 
 /** Armas de fogo (primárias e secundárias). */
 export const isGun = (id: WeaponId) => WEAPONS[id].slot === 0 || WEAPONS[id].slot === 1;
 
-export type BuyItemId = WeaponId | 'vest' | 'vesthelm' | 'kit';
+export type BuyItemId = WeaponId | 'vest' | 'vesthelm' | 'kit' | 'heavy' | 'exo';
+
+/** Itens só vendidos em modos com equipamento extra (ModeDef.gear). */
+export const GEAR_ITEMS: BuyItemId[] = ['axe', 'hammer', 'wrench', 'fists', 'knife', 'shield', 'snowball', 'tag', 'bump', 'breach', 'health', 'heavy', 'exo'];
+export const HEAVY_PRICE = 6000, EXO_PRICE = 500;
 
 export interface ShopEntry { id: BuyItemId; name: string; price: number; team: Team | null; category: string }
 
@@ -364,6 +412,8 @@ export function priceFor(item: BuyItemId, team: Team, armor = 0, helmet = false)
   if (item === 'vest') return 650;
   if (item === 'vesthelm') return armor >= 100 && !helmet ? 350 : 1000;
   if (item === 'kit') return 400;
+  if (item === 'heavy') return HEAVY_PRICE;
+  if (item === 'exo') return EXO_PRICE;
   if (item === 'molotov') return team === 'CT' ? 600 : 400;
   return WEAPONS[item].price;
 }
@@ -386,6 +436,10 @@ export const SHOP: ShopEntry[] = [
   { id: 'smoke', name: 'Smoke', price: 300, team: null, category: 'Granadas' },
   { id: 'molotov', name: 'Molotov / Incendiária', price: 400, team: null, category: 'Granadas' },
   { id: 'decoy', name: 'Decoy', price: 50, team: null, category: 'Granadas' },
+  // equipamento extra (só em modos com ModeDef.gear)
+  ...shop('Extras', ['shield', 'axe', 'hammer', 'wrench', 'fists', 'knife', 'health', 'tag', 'bump', 'breach', 'snowball']),
+  { id: 'heavy', name: 'Armadura Pesada', price: HEAVY_PRICE, team: null, category: 'Extras' },
+  { id: 'exo', name: 'Botas de Salto', price: EXO_PRICE, team: null, category: 'Extras' },
 ];
 
 /** Retorna o deslocamento (graus) do padrão de spray para um índice fracionário. */

@@ -11,6 +11,9 @@ const POSE: Partial<Record<WeaponId, [number, number, number]>> = {
   glock: [0.11, -0.115, -0.36], usp: [0.11, -0.115, -0.36], deagle: [0.11, -0.12, -0.36], elite: [0.125, -0.125, -0.37],
   knife: [0.155, -0.2, -0.33], he: [0.13, -0.13, -0.27], flash: [0.13, -0.13, -0.27], smoke: [0.13, -0.13, -0.27],
   molotov: [0.13, -0.15, -0.27], c4: [0.02, -0.17, -0.3],
+  // ferramentas de cabo longo ficam mais baixas e afastadas que a faca; o escudo cobre o lado esquerdo com o visor na mira
+  axe: [0.175, -0.27, -0.4], hammer: [0.175, -0.27, -0.4], wrench: [0.17, -0.25, -0.38], fists: [0.15, -0.17, -0.3],
+  shield: [-0.06, -0.26, -0.6], health: [0.12, -0.13, -0.26], bump: [0.13, -0.15, -0.3], breach: [0.13, -0.15, -0.3],
   // bullpups: o corpo vai para trás da empunhadura, então ficam mais à frente e mais baixas
   p90: [0.15, -0.2, -0.64], famas: [0.15, -0.205, -0.62], aug: [0.15, -0.21, -0.62],
 };
@@ -325,7 +328,7 @@ export class ViewModel {
     };
     const GRIP_ROT: [number, number, number] = [-Math.PI / 2 - 0.3, 0, 0];
     const gp = model.grip;
-    if (model.id === 'knife') {
+    if (WEAPONS[model.id].cls === 'knife') {
       // pegada de martelo como a faca padrão do CS2: punho fechado no cabo, dedos do lado do fio,
       // indicador e polegar colados na guarda, antebraço saindo pelo canto inferior direito da tela
       hand(model.root, gp.clone().add(v(0, 0.001, 0.004)), [0, 0, Math.PI], 0.0135, 0.019, -1, -1);
@@ -348,7 +351,7 @@ export class ViewModel {
     }
     const cls = WEAPONS[model.id].cls;
     const handgun = cls === 'pistol' || cls === 'zeus';
-    const gun = WEAPONS[model.id].slot <= 1 || cls === 'zeus';
+    const gun = (WEAPONS[model.id].slot <= 1 && cls !== 'shield') || cls === 'zeus';
     hand(model.root, gp, GRIP_ROT, handgun ? 0.0145 : 0.016, 0.022, 1, 1, gun);
     forearm(model.root, v(0.13, -0.23, 0.4), gp.clone().add(v(0.012, -0.05, 0.035)));
     if (!gun) return; // granadas e afins: uma mão só
@@ -445,14 +448,16 @@ export class ViewModel {
     // offsets relativos ao padrão do CS (x=1, y=1, z=-1)
     const ox = (this.offX - 1) * 0.012, oy = (this.offZ + 1) * 0.012, oz = -(this.offY - 1) * 0.012;
     let px = base[0] + bobX + sx + ox, py = base[1] + bobY + idle + sy - extra.crouch * 0.01 + oy, pz = base[2] + kz * 0.03 + oz;
-    const knife = st.weapon === 'knife';
+    const knife = def.cls === 'knife';
+    // só a faca gira na mão (no saque e na inspeção); machado, martelo e chave só balançam
+    const twirl = st.weapon === 'knife' ? 1 : 0;
     let rx = kr * 0.02 + sy * 0.6, ry = (knife ? 0 : 0.035) + sx * 1.5, rz = -sx * 2;
     let spin = 0;
     // deploy (a faca sobe girando, como no CS)
     if (st.deployT > 0) {
       const k = Math.min(1, st.deployT / Math.max(0.1, def.deployTime));
       const e = k * k;
-      if (knife) { py -= 0.2 * e; px += 0.04 * e; rz -= 0.7 * e; spin = -Math.PI * 2 * smooth(k); }
+      if (knife) { py -= 0.2 * e; px += 0.04 * e; rz -= 0.7 * e; spin = -Math.PI * 2 * smooth(k) * twirl; }
       else { py -= 0.22 * e; rx -= 0.9 * e; }
     }
     // recarga
@@ -489,7 +494,7 @@ export class ViewModel {
         if (f >= 1) this.inspectT = -1;
         else if (knife) {
           const [dx, dy, dz, drx, dry, drz, dsp] = sampleInspect(f);
-          px += dx; py += dy; pz += dz; rx += drx; ry += dry; rz += drz; spin += dsp;
+          px += dx; py += dy; pz += dz; rx += drx; ry += dry; rz += drz; spin += dsp * twirl;
         } else {
           const a = smooth(Math.min(1, f * 3)) * (1 - smooth(Math.max(0, (f - 0.7) / 0.3)));
           const twist = Math.sin(f * Math.PI * 2) * 0.35;

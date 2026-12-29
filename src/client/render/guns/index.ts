@@ -1,5 +1,6 @@
 import type { WeaponId } from '../../../shared/weapons';
 import type { BuildCtx } from '../weaponCatalog';
+import * as gear from './gear';
 import * as heavy from './heavy';
 import * as misc from './misc';
 import * as pistols from './pistols';
@@ -43,5 +44,7 @@ const BUILDERS: Partial<Record<WeaponId | 'incendiary', [Builder, number, number
   m249: [heavy.m249, 0, LONG], negev: [heavy.negev, 0, LONG],
   knife: [misc.knife, 0], he: [misc.he, 0], flash: [misc.flash, 0], smoke: [misc.smoke, 0], molotov: [misc.molotov, 0], incendiary: [misc.incendiary, 0], decoy: [misc.decoy, 0],
   zeus: [misc.zeus, 15],
+  axe: [gear.axe, 0], hammer: [gear.hammer, 0], wrench: [gear.wrench, 0], fists: [gear.fists, 0], shield: [gear.shield, 0],
+  snowball: [gear.snowball, 0], tag: [gear.tag, 0], bump: [gear.bump, 0], breach: [gear.breach, 0], health: [gear.health, 0],
   awp: [snipers.awp, 0, LONG], ssg08: [snipers.ssg08, 0, LONG], g3sg1: [snipers.g3sg1, 0, LONG], scar20: [snipers.scar20, 0, LONG],
 };

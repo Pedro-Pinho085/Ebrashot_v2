@@ -69,6 +69,8 @@ export interface ModeDef {
   missDmg: number;
   /** Premier: escolha e banimento de mapas antes da partida */
   veto: boolean;
+  /** loja com equipamento extra (armas brancas, escudo, minas, cargas, rastreio, cura, armadura pesada, botas) */
+  gear: boolean;
 }
 
 /** Equipamento fixo de um modo (arma por time: [TR, CT]). */
@@ -78,7 +80,7 @@ const base: Omit<ModeDef, 'id' | 'name' | 'desc'> = {
   tSize: null, ctSize: null, maxRounds: 24, freeze: 8, roundTime: 115, buyTime: 20, startMoney: 800, maxMoney: 16000,
   bomb: true, retake: false, respawn: false, respawnDelay: 0, ffa: false, timeLimit: 0, halftime: true,
   freeArmor: false, freeKit: false, sites: ['A', 'B'], buy: 'econ', protect: 0, killRewardMul: 1, overtime: 0, otMoney: 0, practice: false, hostage: false,
-  group: 'main', dm: false, dmTeam: null, loadout: null, demolition: false, gravity: 1, airAim: false, onceWeapons: false, hsOnly: false, missDmg: 0, veto: false,
+  group: 'main', dm: false, dmTeam: null, loadout: null, demolition: false, gravity: 1, airAim: false, onceWeapons: false, hsOnly: false, missDmg: 0, veto: false, gear: false,
 };
 const dmBase: Omit<ModeDef, 'id' | 'name' | 'desc'> = {
   ...base, bomb: false, respawn: true, respawnDelay: 2, timeLimit: 600, halftime: false, buy: 'free', freeArmor: true, freeze: 3, protect: 3, maxRounds: 1, dm: true,
@@ -98,7 +100,7 @@ export const MODES: Record<ModeId, ModeDef> = {
     desc: '5v5 com economia e fogo amigo, melhor de 16 (vence quem fizer 9). Empate em 8–8 termina empatado.',
   },
   casual: {
-    ...base, id: 'casual', name: 'Casual', maxRounds: 15, freeze: 6, roundTime: 135, buyTime: 45, startMoney: 1000, maxMoney: 10000,
+    ...base, id: 'casual', name: 'Casual', gear: true, maxRounds: 15, freeze: 6, roundTime: 135, buyTime: 45, startMoney: 1000, maxMoney: 10000,
     freeArmor: true, freeKit: true, killRewardMul: 0.5,
     desc: 'Mais relaxado: colete, capacete e kit grátis, 45 s de compra, abates pagam metade. Vence quem fizer 8.',
   },
@@ -140,7 +142,7 @@ export const MODES: Record<ModeId, ModeDef> = {
     desc: 'A C4 já está plantada. 4 CT retomam o bombsite contra 3 TR. No congelamento, escolha sua carta de equipamento (B): pistolas no início, rifles a partir do 4º round.',
   },
   hostage: {
-    ...base, id: 'hostage', name: 'Resgate', bomb: false, hostage: true, maxRounds: 16, overtime: 6, otMoney: 12500,
+    ...base, id: 'hostage', name: 'Resgate', gear: true, bomb: false, hostage: true, maxRounds: 16, overtime: 6, otMoney: 12500,
     desc: '2 reféns, um em cada bombsite, guardados pelos TR. O CT vence levando um refém até a base CT (segure E perto dele; quem carrega fica mais lento). O TR vence se o tempo acabar. Vence quem fizer 9.',
   },
   expert: {
@@ -161,7 +163,7 @@ export const MODES: Record<ModeId, ModeDef> = {
     desc: 'Competitivo em que cada disparo que não acerta ninguém tira 5 de vida de quem atirou (escopeta conta o disparo inteiro). Vence quem fizer 9.',
   },
   practice: {
-    ...base, id: 'practice', name: 'Treino', bomb: false, respawn: true, respawnDelay: 1, timeLimit: 3 * 3600, halftime: false,
+    ...base, id: 'practice', name: 'Treino', gear: true, bomb: false, respawn: true, respawnDelay: 1, timeLimit: 3 * 3600, halftime: false,
     freeze: 1, maxRounds: 1, startMoney: 16000, freeArmor: true, practice: true,
     desc: 'Sem pressão: dinheiro e munição infinitos, loja em qualquer lugar, granadas que voltam para a mão com prévia da trajetória, voo livre (V) e bots parados como alvo.',
   },

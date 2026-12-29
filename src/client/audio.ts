@@ -376,7 +376,7 @@ export class GameAudio {
     const d = this.out(undefined, 0.5, 0, 0.05);
     if (!d) return;
     this.burst(d, 'bandpass', 1400, 0.9, 0.14, 0.03, 0.1, 2600); // tecido/roupa
-    if (id === 'knife') {
+    if (id === 'knife' || id === 'axe' || id === 'wrench') {
       this.burst(d, 'bandpass', 4200, 3, 0.2, 0.02, 0.22, 7500, 0.05);
       this.ring(d, 3100, 0.06, 0.4, 0.08);
     } else if (id === 'he' || id === 'flash' || id === 'smoke' || id === 'molotov') {
@@ -513,6 +513,55 @@ export class GameAudio {
       this.burst(d, 'lowpass', 600, 1.5, 0.6, 0.002, 0.09, 150, 0.04, { brown: true });
       this.burst(d, 'bandpass', 3500, 2, 0.2, 0.002, 0.05, undefined, 0.045);
     }
+  }
+
+  /** golpe de arma branca pesada (machado, martelo, chave, escudo): mais grave e com baque */
+  heavySwing(hit: boolean, pos?: V3) {
+    const d = this.out(pos, 0.4, 30, 0.1);
+    if (!d) return;
+    this.burst(d, 'bandpass', 380, 1.1, 0.4, 0.08, 0.16, 1400);
+    if (hit) {
+      this.burst(d, 'lowpass', 300, 1.2, 0.8, 0.002, 0.12, 90, 0.05, { brown: true });
+      this.ring(d, 1800, 0.05, 0.12, 0.03);
+    }
+  }
+
+  /** tiro ou golpe batendo no escudo balístico */
+  shieldHit(pos?: V3) {
+    const d = this.out(pos, 0.45, 50, 0.2);
+    if (!d) return;
+    this.ring(d, rnd(820, 980), 0.22, 0.3, 0.1);
+    this.burst(d, 'bandpass', 2600, 2, 0.35, 0.001, 0.05);
+  }
+
+  /** injeção de cura: estalo do gatilho e chiado curto */
+  heal(pos?: V3) {
+    const d = this.out(pos, 0.3, 20, 0.05);
+    if (!d) return;
+    this.click(d, 2200, 0.25);
+    this.burst(d, 'highpass', 5000, 1, 0.12, 0.02, 0.35, 9000, 0.05);
+  }
+
+  /** bola de neve estourando */
+  snowPuff(pos: V3) {
+    const d = this.out(pos, 0.3, 30, 0.1);
+    if (d) this.burst(d, 'lowpass', 1200, 0.8, 0.5, 0.002, 0.12, 300, 0, { brown: true });
+  }
+
+  /** mina de impulso lançando alguém */
+  bumpLaunch(pos: V3) {
+    const d = this.out(pos, 0.8, 60, 0.3);
+    if (!d) return;
+    this.tone(d, 'sine', 140, 520, 0.5, 0.25, 0, 0.004);
+    this.burst(d, 'bandpass', 900, 1, 0.5, 0.01, 0.3, 3000);
+  }
+
+  /** sensor ativado (rastreio) ou mina armada: bipe agudo duplo */
+  sensorBeep(pos: V3) {
+    const d = this.out(pos, 0.2, 35, 0.1);
+    if (!d) return;
+    this.tone(d, 'sine', 2600, 2600, 0.08, 0.06, 0, 0.002);
+    this.tone(d, 'sine', 3200, 3200, 0.08, 0.06, 0.1, 0.002);
   }
 
   // ------------------------------------------------------------------ granadas

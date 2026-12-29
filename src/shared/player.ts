@@ -6,7 +6,7 @@ import {
 import type { V3 } from './math';
 import { DEG, clamp, dirFromAngles, hash2, lerp, mulberry32, raySphereLocal } from './math';
 import type { GrenadeId, WeaponId } from './weapons';
-import { GRENADES, UNSUPPRESSED_SPREAD, WEAPONS, emptyNades, patternAt } from './weapons';
+import { GRENADES, UNSUPPRESSED_SPREAD, WEAPONS, emptyNades, isMelee, patternAt } from './weapons';
 import type { World } from './world';
 import type { Ladder } from './map';
 import { rayBox } from './world';
@@ -23,6 +23,8 @@ export interface Inventory {
   c4: boolean;
   /** Zeus x27 (taser de 1 carga) */
   zeus: number;
+  /** arma branca no lugar da faca (faca, machado, martelo, chave inglesa ou punhos) */
+  melee?: WeaponId;
 }
 
 export interface PlayerState {
@@ -69,6 +71,12 @@ export interface PlayerState {
   ladderT?: number;
   /** carregando um refém (mais lento) */
   carry?: boolean;
+  /** cargas de demolição grudadas esperando o controle remoto */
+  charges: number;
+  /** armadura pesada (mais lento, leva menos dano) */
+  heavy: boolean;
+  /** botas de salto (pulo mais alto, menos dano de queda) */
+  exo: boolean;
 }
 
 export interface Cmd {
@@ -85,7 +93,11 @@ export interface Cmd {
 
 export type Intent =
   | { type: 'shot'; origin: V3; dir: V3; weapon: WeaponId; recoil: number; pellet?: number }
-  | { type: 'melee'; heavy: boolean; origin: V3; dir: V3 }
+  | { type: 'melee'; heavy: boolean; origin: V3; dir: V3; w: WeaponId }
+  /** aplicou a injeção de cura */
+  | { type: 'heal' }
+  /** controle remoto: explode as cargas de demolição grudadas */
+  | { type: 'detonate' }
   | { type: 'throw'; g: GrenadeId; origin: V3; vel: V3 }
   | { type: 'dry' }
   | { type: 'reload'; weapon: WeaponId }
@@ -103,10 +115,11 @@ export function createPlayerState(id: number): PlayerState {
   return {
     id, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, onGround: true, duck: 0, yaw: 0, pitch: 0,
     weapon: 'knife', lastWeapon: 'knife',
-    inv: { primary: null, secondary: null, nades: emptyNades(), c4: false, zeus: 0 },
+    inv: { primary: null, secondary: null, nades: emptyNades(), c4: false, zeus: 0, melee: 'knife' },
     deployT: 0, nextFireT: 0, reloadT: 0, throwT: 0, throwStrength: 1, scope: 0, rescope: 0,
     recoilIdx: 0, shotInacc: 0, sinceShot: 10, shots: 0, prevBtn: 0, frozen: false, busy: false, alive: true,
     tag: 0, burst: 0, noclip: false, grav: 1, airAim: false, ladder: false, ladderT: 0, infAmmo: false, carry: false,
+    charges: 0, heavy: false, exo: false,
   };
 }
 
@@ -117,7 +130,7 @@ export function clonePlayerState(p: PlayerState): PlayerState {
     inv: {
       primary: p.inv.primary ? { ...p.inv.primary } : null,
       secondary: p.inv.secondary ? { ...p.inv.secondary } : null,
-      nades: { ...p.inv.nades }, c4: p.inv.c4, zeus: p.inv.zeus ?? 0,
+      nades: { ...p.inv.nades }, c4: p.inv.c4, zeus: p.inv.zeus ?? 0, melee: p.inv.melee ?? 'knife',
     },
   };
 }
@@ -145,9 +158,14 @@ export function throwParams(p: PlayerState, strength: number): { origin: V3; vel
   };
 }
 
+/** Arma branca que o jogador carrega no lugar da faca. */
+export const meleeOf = (p: PlayerState): WeaponId => p.inv.melee ?? 'knife';
+
 export function hasWeapon(p: PlayerState, id: WeaponId): boolean {
-  if (id === 'knife') return true;
+  if (isMelee(id)) return id === meleeOf(p);
   if (id === 'c4') return p.inv.c4;
+  // carga de demolição: segue na mão como controle remoto enquanto houver carga grudada
+  if (id === 'breach') return p.inv.nades.breach > 0 || (p.charges ?? 0) > 0;
   if (id === 'zeus') return (p.inv.zeus ?? 0) > 0;
   if (p.inv.primary?.id === id || p.inv.secondary?.id === id) return true;
   if ((GRENADES as string[]).includes(id)) return p.inv.nades[id as GrenadeId] > 0;
@@ -161,7 +179,10 @@ export function slotState(p: PlayerState, id: WeaponId = p.weapon): WeaponSlotSt
 }
 
 export function bestWeapon(p: PlayerState): WeaponId {
-  return p.inv.primary?.id ?? p.inv.secondary?.id ?? 'knife';
+  const pri = p.inv.primary?.id;
+  // com escudo, a pistola vem antes (o escudo continua protegendo as costas)
+  if (pri === 'shield') return p.inv.secondary?.id ?? pri;
+  return pri ?? p.inv.secondary?.id ?? meleeOf(p);
 }
 
 export function switchWeapon(p: PlayerState, id: WeaponId) {
@@ -196,8 +217,17 @@ export function maxSpeedFor(p: PlayerState, walk: boolean): number {
   // tagging: quem leva tiro fica mais lento por um instante
   if (p.tag > 0) s *= 1 - TAG_SLOW * Math.min(1, p.tag / TAG_TIME);
   if (p.carry) s *= HOSTAGE_CARRY_MULT;
+  if (p.heavy) s *= HEAVY_SPEED_MULT;
   return s;
 }
+
+/** Armadura pesada: velocidade e dano que passa (depois do colete). */
+export const HEAVY_SPEED_MULT = 0.8;
+export const HEAVY_DMG_MULT = 0.7;
+/** Botas de salto: multiplicador do pulo. */
+export const EXO_JUMP_MULT = 1.35;
+/** Injeção de cura: tempo para aplicar, vida total e duração da cura. */
+export const HEAL_TIME = 0.9, HEAL_AMOUNT = 50, HEAL_DURATION = 2;
 
 /** Quem carrega refém anda a 80% da velocidade. */
 export const HOSTAGE_CARRY_MULT = 0.8;
@@ -350,7 +380,7 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
   let jumped = false;
   if (p.onGround) {
     if ((pressed & BTN_JUMP) && !p.frozen && !p.busy) {
-      p.vel.y = JUMP_VELOCITY; p.onGround = false; jumped = true;
+      p.vel.y = JUMP_VELOCITY * (p.exo ? EXO_JUMP_MULT : 1); p.onGround = false; jumped = true;
       emit?.({ type: 'jump' });
     }
     const speed = Math.hypot(p.vel.x, p.vel.z);
@@ -439,24 +469,35 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
     emit?.({ type: 'alt', weapon: p.weapon, on: slot.alt });
   }
 
-  // granadas
+  // granadas e equipamento do slot 3
   if (def.slot === 3) {
+    const g = p.weapon as GrenadeId;
     if (p.throwT > 0) {
       p.throwT -= DT;
       if (p.throwT <= 0) {
         p.throwT = 0;
-        const g = p.weapon as GrenadeId;
         if (p.inv.nades[g] > 0) {
           if (!p.infAmmo) p.inv.nades[g]--;
-          emit?.({ type: 'throw', g, ...throwParams(p, p.throwStrength) });
-          const next = p.inv.nades[g] > 0 ? g : GRENADES.find((x) => p.inv.nades[x] > 0);
+          if (g === 'health') emit?.({ type: 'heal' });
+          else {
+            emit?.({ type: 'throw', g, ...throwParams(p, p.throwStrength) });
+            if (g === 'breach') p.charges = (p.charges ?? 0) + 1;
+          }
+          const next = hasWeapon(p, g) ? g : GRENADES.find((x) => p.inv.nades[x] > 0);
           switchWeapon(p, next ?? (hasWeapon(p, p.lastWeapon) ? p.lastWeapon : bestWeapon(p)));
-          p.deployT = 0.4;
+          p.deployT = g === 'breach' ? 0.25 : 0.4;
         }
       }
-    } else if ((pressed & (BTN_FIRE | BTN_ALT)) && p.deployT <= 0) {
+    } else if (g === 'breach' && (pressed & BTN_ALT) && (p.charges ?? 0) > 0) {
+      // botão direito: controle remoto
+      p.charges = 0;
+      emit?.({ type: 'detonate' });
+      if (!hasWeapon(p, g)) switchWeapon(p, hasWeapon(p, p.lastWeapon) ? p.lastWeapon : bestWeapon(p));
+    } else if (g === 'health') {
+      if ((pressed & BTN_FIRE) && p.deployT <= 0 && p.inv.nades.health > 0) { p.throwT = HEAL_TIME; emit?.({ type: 'pin', g }); }
+    } else if ((pressed & (g === 'breach' ? BTN_FIRE : BTN_FIRE | BTN_ALT)) && p.deployT <= 0 && p.inv.nades[g] > 0) {
       p.throwT = 0.35; p.throwStrength = pressed & BTN_FIRE ? 1 : 0.5;
-      emit?.({ type: 'pin', g: p.weapon as GrenadeId });
+      emit?.({ type: 'pin', g });
     }
     return;
   }
@@ -473,12 +514,12 @@ function stepWeapon(p: PlayerState, cmd: Cmd, pressed: number, emit?: Emit) {
     return;
   }
 
-  if (def.id === 'knife') {
+  if (def.melee) {
     if ((btn & (BTN_FIRE | BTN_ALT)) && p.nextFireT <= 0 && p.deployT <= 0) {
       const heavy = !(btn & BTN_FIRE);
-      p.nextFireT = heavy ? 1.0 : 0.42;
+      p.nextFireT = heavy ? def.melee.heavyT : def.melee.lightT;
       p.sinceShot = 0;
-      emit?.({ type: 'melee', heavy, origin: eyePos(p), dir: dirFromAngles(p.yaw, p.pitch) });
+      emit?.({ type: 'melee', heavy, origin: eyePos(p), dir: dirFromAngles(p.yaw, p.pitch), w: def.id });
     }
     return;
   }

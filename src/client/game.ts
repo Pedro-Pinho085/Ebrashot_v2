@@ -9,7 +9,7 @@ import {
 } from '../shared/player';
 import { type GrenadeProj, stepGrenade } from '../shared/grenades';
 import type { GameEvent, GrenadeNet, MePriv, PlayerNet, Snapshot } from '../shared/protocol';
-import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, patternAt, priceFor, shotSound } from '../shared/weapons';
+import { type BuyItemId, type GrenadeId, type WeaponId, CLASSIC_GRENADES, MAX_GRENADES, MAX_GRENADES_TOTAL, WEAPONS, isClassicNade, patternAt, priceFor, shotSound } from '../shared/weapons';
 import { World } from '../shared/world';
 import type { GameAudio } from './audio';
 import { Hud } from './hud/hud';
@@ -23,7 +23,7 @@ import { DynRes, PerfMonitor } from './render/perf';
 import { WorldView, disposeTree } from './render/worldScene';
 import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
-import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterWeapon } from './render/models';
+import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterGear, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
 import { type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
 import { type SkinWallet, loadWallet, payMatch } from './skinStore';
@@ -68,6 +68,10 @@ export class Game {
   private models = new Map<number, CharacterModel>();
   private items = new Map<number, THREE.Object3D>();
   private nades = new Map<number, THREE.Object3D>();
+  /** minas, cargas e rastreadores grudados (com o led que pisca) */
+  private stuckObjs = new Map<number, { o: THREE.Object3D; led: THREE.Mesh | null; k: string }>();
+  /** marcadores de inimigos revelados pela granada de rastreio */
+  private revealTags = new Map<number, THREE.Sprite>();
   private bombObj: THREE.Object3D;
   private bombLed: THREE.Object3D | null;
   private acc = 0;
@@ -207,6 +211,7 @@ export class Game {
     container.appendChild(canvas);
     // HUD antes do Input: o HUD limpa #hud e o Input acrescenta os controles touch
     this.hud = new Hud(this.map, this.settings.forceMobile || isTouch(), () => this.settings.xh);
+    this.hud.shopMode = { gear: this.mode.gear, hostage: this.mode.hostage };
     this.input = new Input(canvas, this.settings, {
       onBuyMenu: () => this.toggleBuy(),
       onScoreboard: (s) => this.hud.showScore(s),
@@ -569,6 +574,19 @@ export class Game {
       m.root.visible = pn.id !== specId;
       m.root.position.set(r.pos.x, r.pos.y, r.pos.z);
       setCharacterWeapon(m, pn.w, pn.w === 'molotov' && pn.tm === 'CT' ? 'ct' : pn.sk);
+      setCharacterGear(m, pn);
+      // revelado pela granada de rastreio: losango vermelho que aparece através das paredes
+      let rt = this.revealTags.get(pn.id);
+      if (pn.rv && pn.a) {
+        if (!rt) {
+          rt = makeTextSprite('◆', '#ff3b30');
+          const mat = rt.material as THREE.SpriteMaterial;
+          mat.depthTest = false; mat.depthWrite = false; rt.renderOrder = 999;
+          rt.scale.multiplyScalar(0.55); rt.position.y = 1.25;
+          m.root.add(rt); this.revealTags.set(pn.id, rt);
+        }
+        rt.visible = true;
+      } else if (rt) rt.visible = false;
       poseCharacter(m, 'aim');
       const speed = Math.hypot(pn.vx, pn.vz);
       if (pn.a) {
@@ -635,6 +653,32 @@ export class Game {
       if (moving) { o.rotation.x += dt * 9; o.rotation.z += dt * 5; }
     }
     for (const [id, o] of this.nades) if (!gseen.has(id)) { this.scene.remove(o); this.nades.delete(id); }
+
+    // minas, cargas e rastreadores grudados: deitados na superfície; o led pisca (carga: mais rápido quando é sua)
+    const sseen = new Set<number>();
+    for (const g of s.st ?? []) {
+      sseen.add(g.id);
+      let e = this.stuckObjs.get(g.id);
+      if (!e) {
+        const o = buildWeaponCached(g.k).root;
+        o.scale.setScalar(1.15);
+        // o "topo" do modelo (+Y) aponta para fora da superfície
+        o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(g.nx, g.ny, g.nz));
+        let led: THREE.Mesh | null = null;
+        if (g.k !== 'bump') {
+          led = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: g.k === 'tag' ? 0x5cff7a : 0xff3030 }));
+          led.position.y = g.k === 'tag' ? 0.06 : 0.045;
+          o.add(led);
+        }
+        this.scene.add(o);
+        e = { o, led, k: g.k };
+        this.stuckObjs.set(g.id, e);
+        if (g.k !== 'breach') this.audio.sensorBeep(g);
+      }
+      e.o.position.set(g.x, g.y, g.z);
+      if (e.led) e.led.visible = g.on && Math.sin(t * (g.k === 'breach' ? (g.mine ? 14 : 6) : 9)) > 0;
+    }
+    for (const [id, e] of this.stuckObjs) if (!sseen.has(id)) { this.scene.remove(e.o); this.stuckObjs.delete(id); }
 
     this.effects.syncSmokes(s.sm);
     this.effects.syncFires(s.fi, t);
@@ -721,7 +765,9 @@ export class Game {
         if (!pellet && this.effects.light && this.effects.lightsOn && !sup) this.effects.muzzle(this.muzzleWorld(), 0.01);
         break;
       }
-      case 'melee': this.vm.onMelee(i.heavy); this.audio.knife(false); break;
+      case 'melee': this.vm.onMelee(i.heavy); if (i.w === 'knife' || i.w === 'fists') this.audio.knife(false); else this.audio.heavySwing(false); break;
+      case 'heal': this.audio.heal(); this.hud.toast('Injeção aplicada: +50 de vida em 2 s'); break;
+      case 'detonate': this.audio.plantBeep(); break;
       case 'reload': {
         const def = WEAPONS[i.weapon];
         this.reloadTimers.forEach(clearTimeout);
@@ -788,10 +834,16 @@ export class Game {
         }
         break;
       }
-      case 'melee':
-        if (e.id !== you) this.audio.knife(e.hit, this.posOf(e.id)); else if (e.hit) this.audio.knife(true);
+      case 'melee': {
+        const light = !e.w || e.w === 'knife' || e.w === 'fists';
+        if (e.id !== you) { if (light) this.audio.knife(e.hit, this.posOf(e.id)); else this.audio.heavySwing(e.hit, this.posOf(e.id)); }
+        else if (e.hit) { if (light) this.audio.knife(true); else this.audio.heavySwing(true); }
         if (e.id === this.specId()) this.vm.onMelee(e.heavy);
         break;
+      }
+      case 'block': this.audio.shieldHit(this.posOf(e.id)); break;
+      case 'heal': if (e.id !== you) this.audio.heal(this.posOf(e.id)); break;
+      case 'stick': this.audio.bounce(e.p); break;
       case 'throw': if (e.id !== you) this.audio.throwSnd(this.posOf(e.id)); break;
       case 'det': {
         const d = this.camera.position.distanceTo(new THREE.Vector3(e.p.x, e.p.y, e.p.z));
@@ -804,6 +856,14 @@ export class Game {
         } else if (e.g === 'flash') { this.effects.flashPop(e.p); this.audio.flashPop(e.p); }
         else if (e.g === 'smoke') this.audio.smokeHiss(e.p);
         else if (e.g === 'decoy') { this.audio.bounce(e.p); this.effects.burst(e.p, { x: 0, y: 1, z: 0 }, 0xffd080, 10, 2.5, 0.04, 0.35, 6, 1); }
+        else if (e.g === 'snowball') { this.audio.snowPuff(e.p); this.effects.burst(e.p, { x: 0, y: 1, z: 0 }, 0xf2f6fa, 18, 2.5, 0.05, 0.6, 7, 2); }
+        else if (e.g === 'bump') { this.audio.bumpLaunch(e.p); this.effects.burst(e.p, { x: 0, y: 1, z: 0 }, 0xffd23a, 14, 5, 0.035, 0.35, 4, 0.6); }
+        else if (e.g === 'breach') {
+          this.effects.explosion(e.p, false);
+          this.audio.explosion(e.p, false);
+          const amp = Math.max(0, 1 - d / 16) * 0.05;
+          if (amp > 0) { this.shakeT = 0.5; this.shakeAmp = amp; }
+        }
         else if (e.g === 'molotov') { this.audio.molotov(e.p); this.effects.burst(e.p, { x: 0, y: 1, z: 0 }, 0xff8a20, 20, 4, 0.06, 0.5, 4, 2); }
         break;
       }
@@ -1031,7 +1091,7 @@ export class Game {
         const d = WEAPONS[it as WeaponId];
         if (d.team && d.team !== team) continue;
         if (it === prim || it === sec) continue;
-        if (d.slot === 3) { const g = it as GrenadeId; if (nades[g] >= MAX_GRENADES[g] || GRENADES.reduce((s, x) => s + nades[x], 0) >= MAX_GRENADES_TOTAL) continue; nades[g]++; }
+        if (d.slot === 3) { const g = it as GrenadeId; if (nades[g] >= MAX_GRENADES[g] || (isClassicNade(g) && CLASSIC_GRENADES.reduce((s, x) => s + nades[x], 0) >= MAX_GRENADES_TOTAL)) continue; nades[g]++; }
       }
       const price = priceFor(it, team, armor, helmet);
       if (price > money) continue;
@@ -1185,6 +1245,13 @@ export class Game {
           if (h && h.tIn >= 0 && h.tIn < 2.3) { hint = this.world.off.has(d.box) ? 'E: fechar a porta' : 'E: abrir a porta'; break; }
         }
       }
+      if (!hint && st.weapon === 'breach') {
+        const n = st.inv.nades.breach, c = st.charges ?? 0;
+        hint = (n > 0 ? `Clique: grudar carga (${n} na mão)` : '') + (c > 0 ? `${n > 0 ? ' · ' : ''}Botão direito: detonar ${c} carga${c > 1 ? 's' : ''}` : '');
+      } else if (!hint && st.weapon === 'health') hint = me.hp >= 100 ? 'Vida cheia' : 'Clique: aplicar a injeção (+50 de vida)';
+      else if (!hint && st.weapon === 'shield') hint = 'Escudo: bloqueia tiros de frente (as pernas ficam expostas). Clique: golpe que empurra';
+      else if (!hint && st.weapon === 'bump') hint = 'Mina de impulso: gruda onde cair e lança quem encostar (você também)';
+      else if (!hint && st.weapon === 'tag') hint = 'Granada de rastreio: revela inimigos por perto através das paredes';
       if (me.canBuy && !this.hud.buyOpen && snap.round.phase === 'freeze') {
         hint = this.mode.retake ? (this.mobile ? 'Toque em $ para escolher sua carta' : 'Pressione B para escolher sua carta')
           : this.mobile ? 'Toque em $ para comprar' : 'Pressione B para comprar';
@@ -1222,7 +1289,7 @@ export class Game {
     this.hud.update(dt, {
       hp: specP ? specP.hp : me?.hp ?? 0, armor: specP ? specP.ar : me?.armor ?? 0, helmet: specP ? specP.hm : !!me?.helmet,
       money: me?.money ?? 0, kit: specP ? specP.kit : !!me?.kit, c4: specP ? specP.c4 : !!st?.inv.c4,
-      weaponName: specP ? WEAPONS[specP.w].name : def ? def.name + (slot?.alt ? (def.altMode === 'burst' ? ' · rajada' : ' · sem silenciador') : '') : '', mag: slot?.mag ?? 0, res: slot?.res ?? 0, showAmmo: !specP && !!slot,
+      weaponName: specP ? WEAPONS[specP.w].name : def ? def.name + (slot?.alt ? (def.altMode === 'burst' ? ' · rajada' : ' · sem silenciador') : '') : '', mag: slot?.mag ?? 0, res: slot?.res ?? 0, showAmmo: !specP && !!slot && !!def && def.mag > 0,
       panels: alive || !!specP,
       inacc: st ? computeInaccuracy(st) : 0, scoped: alive && !!st && st.scope > 0, alive,
       plantP: me?.plantP ?? 0, defuseP: me?.defuseP ?? 0, hostP: me?.hostP ?? 0, canBuy: !!me?.canBuy, hint, spectating,

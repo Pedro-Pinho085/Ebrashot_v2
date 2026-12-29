@@ -3,7 +3,7 @@ import type { MapData } from '../../shared/map';
 import type { V3 } from '../../shared/math';
 import type { DmgRow, GameEvent, MatchStat, PlayerNet, RoundHist, Snapshot } from '../../shared/protocol';
 import { type CrosshairCfg, drawCrosshair } from '../crosshair';
-import { type BuyItemId, SHOP, type ShopEntry, WEAPONS, priceFor } from '../../shared/weapons';
+import { type BuyItemId, GEAR_ITEMS, SHOP, type ShopEntry, WEAPONS, priceFor } from '../../shared/weapons';
 import { MAP_LIST } from '../../shared/maps';
 import { MODES } from '../../shared/modes';
 
@@ -403,10 +403,13 @@ export class Hud {
     this.renderBuy(...this.buyArgs);
   }
 
+  /** modo atual: loja com equipamento extra e Resgate (o kit vira Kit de Resgate) */
+  shopMode = { gear: false, hostage: false };
+
   renderBuy(team: Team, money: number, armor: number, helmet: boolean, buyLeft: number, free = false) {
     this.buyArgs = [team, money, armor, helmet, buyLeft, free];
-    // no mata-mata tudo é grátis, mas sem granadas, kit ou Zeus
-    const allowed = (s: ShopEntry) => (!s.team || s.team === team) &&
+    // no mata-mata tudo é grátis, mas sem granadas, kit ou Zeus; os extras só nos modos com equipamento extra
+    const allowed = (s: ShopEntry) => (!s.team || s.team === team) && (this.shopMode.gear || !GEAR_ITEMS.includes(s.id)) &&
       (!free || !(s.id === 'kit' || s.id === 'zeus' || (s.id in WEAPONS && WEAPONS[s.id as keyof typeof WEAPONS].slot === 3)));
     const cost = (id: BuyItemId) => (free ? 0 : priceFor(id, team, armor, helmet));
     this.cats = BUY_CATS.filter((c) => SHOP.some((s) => s.category === c && allowed(s)));
@@ -418,7 +421,8 @@ export class Hud {
     if (this.cache['buy'] === key) { this.set('.bw-left', left); return; }
     this.cache['buy'] = key;
     delete this.cache['.bw-left'];
-    const name = (s: ShopEntry) => (s.id === 'molotov' ? (team === 'CT' ? 'Incendiária' : 'Molotov') : s.name);
+    const name = (s: ShopEntry) => (s.id === 'molotov' ? (team === 'CT' ? 'Incendiária' : 'Molotov')
+      : s.id === 'kit' && this.shopMode.hostage ? 'Kit de Resgate' : s.name);
     type Slice = { label: string; sub: string; poor: boolean; act: string };
     let slices: Slice[];
     if (sp?.kind === 'cards') {

@@ -6,7 +6,12 @@ import type { World } from './world';
 export interface GrenadeProj {
   id: number; g: GrenadeId; owner: number; team: Team;
   pos: V3; vel: V3; age: number; floorHit: boolean;
+  /** bateu em algo (bola de neve estoura; rastreio, mina e carga grudam) e a normal da superfície */
+  contact?: boolean; n?: V3;
 }
+
+/** Grudam na primeira superfície que tocam. */
+export const STICKY: GrenadeId[] = ['tag', 'bump', 'breach'];
 
 const GR = 0.06;
 const GRAV = 9.5;
@@ -34,6 +39,12 @@ export function stepGrenade(g: GrenadeProj, world: World, dt: number, onBounce: 
       const v = g.vel[axis];
       if (axisMove(world, g.pos, axis, v * h)) {
         const sp = Math.abs(v);
+        if (g.g === 'snowball' || STICKY.includes(g.g)) {
+          g.contact = true;
+          g.n = { x: axis === 'x' ? -Math.sign(v) : 0, y: axis === 'y' ? -Math.sign(v) : 0, z: axis === 'z' ? -Math.sign(v) : 0 };
+          g.vel = { x: 0, y: 0, z: 0 };
+          return true;
+        }
         if (axis === 'y' && v < 0) {
           g.floorHit = true;
           g.vel.y = -v * 0.35;
@@ -55,5 +66,7 @@ export function stepGrenade(g: GrenadeProj, world: World, dt: number, onBounce: 
     case 'he': case 'flash': return g.age >= 1.6;
     case 'smoke': case 'decoy': return (g.age > 1.2 && speed < 0.25) || g.age > 6;
     case 'molotov': return (g.floorHit && g.age > 0.05) || g.age > 2.5;
+    // bola de neve e itens que grudam: estouram/grudam no contato (tratado acima); sem contato, somem no limite
+    default: return g.age > 6;
   }
 }

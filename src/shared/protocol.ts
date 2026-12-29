@@ -21,6 +21,10 @@ export interface PlayerNet {
   sk: string;
   /** dano total causado na partida (ADR = dm / rounds) e MVPs */
   dm: number; mv: number;
+  /** revelado pela granada de rastreio inimiga (o time de quem vê enxerga através das paredes) */
+  rv?: boolean;
+  /** escudo guardado nas costas, armadura pesada e botas de salto (visual) */
+  bk?: boolean; hv?: boolean; ex?: boolean;
 }
 
 /** Linha do relatório de dano do round (CS imprime no console; aqui vai para um painel). */
@@ -51,6 +55,8 @@ export interface HostageNet { x: number; y: number; z: number; c: number; r: boo
 export interface GrenadeNet { id: number; g: GrenadeId; x: number; y: number; z: number }
 export interface SmokeNet { id: number; x: number; y: number; z: number; age: number; life: number; /** buraco aberto por HE (0..1) */ cl: number }
 export interface FireNet { id: number; x: number; y: number; z: number; r: number; age: number; life: number }
+/** mina de impulso, carga de demolição ou granada de rastreio grudada (n = normal da superfície; mine = é sua) */
+export interface StuckNet { id: number; k: 'bump' | 'breach' | 'tag'; x: number; y: number; z: number; nx: number; ny: number; nz: number; on: boolean; mine: boolean }
 export interface ItemNet { id: number; w: WeaponId; x: number; y: number; z: number; yw: number }
 
 export interface BombNet {
@@ -74,7 +80,13 @@ export type GameEvent =
   | { e: 'dmgrep'; rows: DmgRow[] }
   /** MVP do round */
   | { e: 'mvp'; id: number; why: string }
-  | { e: 'melee'; id: number; heavy: boolean; hit: boolean }
+  | { e: 'melee'; id: number; heavy: boolean; hit: boolean; w?: WeaponId }
+  /** escudo segurou um tiro ou golpe */
+  | { e: 'block'; id: number }
+  /** aplicou a injeção de cura */
+  | { e: 'heal'; id: number }
+  /** rastreio, mina ou carga grudou */
+  | { e: 'stick'; g: GrenadeId; p: V3 }
   | { e: 'throw'; id: number; g: GrenadeId }
   | { e: 'det'; g: GrenadeId | 'bomb'; p: V3 }
   | { e: 'flash'; id: number; dur: number }
@@ -125,6 +137,8 @@ export interface Snapshot {
   sm: SmokeNet[];
   fi: FireNet[];
   it: ItemNet[];
+  /** minas, cargas e rastreadores grudados */
+  st?: StuckNet[];
   bomb: BombNet;
   round: RoundNet;
   /** portas abertas e vidros quebrados (índices em MapData.doors / MapData.glass) */

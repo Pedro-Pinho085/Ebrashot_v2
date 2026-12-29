@@ -562,7 +562,8 @@ function holdFor(id: WeaponId | '', style: HoldStyle): Hold {
     if (rifle) return { pos: [0.06, 0.44, -0.4], rot: [0, 0, 0], twoHands: true };
     if (id === 'elite') return { pos: [0.14, 0.42, -0.5], rot: [0, 0, 0], twoHands: true };
     if (pistol) return { pos: [0.02, 0.44, -0.56], rot: [0, 0, 0], twoHands: true };
-    if (id === 'knife') return { pos: [0.2, 0.3, -0.42], rot: [-0.25, 0.1, 0], twoHands: false };
+    if (cls === 'knife') return { pos: [0.2, 0.3, -0.42], rot: [-0.25, 0.1, 0], twoHands: false };
+    if (cls === 'shield') return { pos: [-0.02, 0.36, -0.4], rot: [0, 0, 0], twoHands: false };
     if (id === 'c4') return { pos: [0.08, 0.28, -0.42], rot: [0.2, 0, 0], twoHands: true, support: [-0.15, 0, 0] };
     return { pos: [0.2, 0.42, -0.36], rot: [0, 0, 0], twoHands: false }; // granadas
   }
@@ -570,7 +571,8 @@ function holdFor(id: WeaponId | '', style: HoldStyle): Hold {
   if (rifle) return { pos: [0.14, 0.27, -0.33], rot: [-0.5, 0.5, 0.3], twoHands: true };
   if (id === 'elite') return { pos: [0.15, 0.12, -0.36], rot: [-0.9, 0.0, 0], twoHands: true };
   if (pistol) return { pos: [0.03, 0.17, -0.42], rot: [-0.72, 0.05, 0], twoHands: true };
-  if (id === 'knife') return { pos: [0.3, -0.13, -0.13], rot: [-0.32, -0.08, 0.06], twoHands: false };
+  if (cls === 'knife') return { pos: [0.3, -0.13, -0.13], rot: [-0.32, -0.08, 0.06], twoHands: false };
+  if (cls === 'shield') return { pos: [0.0, 0.3, -0.36], rot: [0, 0, 0], twoHands: false };
   if (id === 'c4') return { pos: [0.08, 0.22, -0.36], rot: [0.3, 0, 0], twoHands: true, support: [-0.15, 0, 0] };
   return { pos: [0.29, -0.08, -0.16], rot: [-0.4, 0, 0], twoHands: false };
 }
@@ -740,6 +742,38 @@ export function buildCharacter(team: Team | 'H', classic = false): CharacterMode
 
 const _sc = new THREE.Color();
 function shadeHex(c: number, f: number) { return _sc.setHex(c).multiplyScalar(f).getHex(); }
+
+/**
+ * Equipamento visível no corpo: escudo guardado nas costas, placas da armadura pesada e botas de salto.
+ * As peças são criadas na primeira vez e depois só ligam/desligam.
+ */
+export function setCharacterGear(c: CharacterModel, g: { bk?: boolean; hv?: boolean; ex?: boolean }) {
+  const ud = c.root.userData as { gear?: { bk: THREE.Object3D; hv: THREE.Object3D; ex: THREE.Object3D[] } };
+  if (!ud.gear) {
+    if (!g.bk && !g.hv && !g.ex) return;
+    const bk = buildWeaponCached('shield').root;
+    bk.position.set(0, 0.32, 0.2); bk.rotation.set(0.12, Math.PI, 0); bk.scale.setScalar(0.85);
+    const hb = new GeoBuilder();
+    const plate = 0x3a4229;
+    hb.cbox(0.5, 0.42, 0.34, plate, [0, 0.3, 0], 0.04); // colete pesado sobre o tronco
+    for (const s of [-1, 1]) hb.cbox(0.16, 0.08, 0.26, shadeHex(plate, 0.85), [s * 0.27, 0.52, 0], 0.03); // ombreiras
+    hb.cbox(0.3, 0.12, 0.06, shadeHex(plate, 0.8), [0, 0.12, -0.18], 0.02); // proteção da barriga
+    hb.cbox(0.22, 0.16, 0.04, 0x1b1c1e, [0, 0.36, -0.18], 0.01); // placa frontal
+    const hv = hb.mesh();
+    const ex = [c.shinL, c.shinR].map((sh) => {
+      const eb = new GeoBuilder();
+      eb.cbox(0.13, 0.3, 0.15, 0x3e4044, [0, -0.2, 0], 0.03); // estrutura da bota
+      eb.cbox(0.05, 0.22, 0.05, 0xc9a227, [0, -0.2, 0.08], 0.01); // pistão
+      const m = eb.mesh();
+      sh.add(m);
+      return m;
+    });
+    c.upper.add(bk, hv);
+    ud.gear = { bk, hv, ex };
+  }
+  ud.gear.bk.visible = !!g.bk; ud.gear.hv.visible = !!g.hv;
+  for (const m of ud.gear.ex) m.visible = !!g.ex;
+}
 
 export function setCharacterWeapon(c: CharacterModel, id: WeaponId, skin = '') {
   const key = skin ? `${id}|${skin}` : id;

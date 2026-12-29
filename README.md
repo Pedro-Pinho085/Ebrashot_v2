@@ -86,7 +86,7 @@ Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também ab
 | Competitivo | 5v5, economia, MR12 (vence quem fizer 13), C4. Em 12–12, prorrogação MR3 com $12.500 até alguém vencer |
 | Premier | Competitivo com escolha e banimento de mapas antes da partida: um time bane 2, o outro bane 2, o primeiro bane o último dos 6 e o mapa que sobra é jogado; o time que não baniu por último escolhe o lado. 20 s por passo (estourou, sai aleatório). No squad decide o primeiro humano de cada time; time só de bots bane sozinho |
 | Competitivo Curto | Igual ao Competitivo, 16 rounds (vence quem fizer 9) |
-| Casual | Colete, capacete e kit grátis, 45 s de compra, abates pagam metade, 15 rounds |
+| Casual | Colete, capacete e kit grátis, 45 s de compra, abates pagam metade, 15 rounds. Libera o equipamento extra (veja abaixo) |
 | Wingman | 2v2, só o bombsite A, vence quem fizer 9; em 8–8, prorrogação em blocos de 2 rounds |
 | Mata-mata | Todos contra todos, 10 min. Você escolhe as armas na loja (B) e elas voltam a cada renascimento; a troca vale na hora até o 1º tiro (10 s). "Armas aleatórias" é opcional e vem desligada. Placar por pontos (armas mais fracas e headshot valem mais); a cada 90 s uma arma bônus vale +50% por 30 s |
 | Corrida Armamentista | 2 abates por nível (16 níveis); facada rebaixa a vítima um nível; vence quem matar com a faca no último nível |
@@ -127,6 +127,17 @@ Na tela **Conta** dá para criar conta (nome e senha) e ver rating, faixa, estat
 - **Economia:** compra automática (F3) e recompra do último round (F4).
 - **Fim de round e de partida:** relatório de dano dado e recebido, MVP do round, histórico dos rounds e tabela final com K/D/A, ADR, % de headshot, MVPs, dano de utilitários, inimigos cegados e primeiros abates.
 - **Armas:** silenciador na M4A1-S e na USP-S e rajada na Glock e na FAMAS (botão direito), dano de queda, a granada HE dissipa a fumaça e a fumaça apaga o molotov.
+- **Equipamento extra (Casual, Reféns e Treino):** categoria **Extras** no menu de compra. Nos modos competitivos esses itens não aparecem e o servidor recusa a compra.
+  - **Armas brancas:** machado ($300), martelo ($300), chave inglesa ($200) e punhos ($0) substituem a faca no slot 3. Batem mais forte e são mais lentas que a faca, e pelas costas o golpe pesado mata (menos com os punhos).
+  - **Escudo balístico** (CT, $1100): ocupa a arma principal. Na mão, bloqueia tiros e golpes de frente (as pernas ficam expostas) e o clique dá um golpe que empurra. Nas costas, protege tronco e barriga de quem atira por trás. Com ele na mão, a pistola fica no slot 2.
+  - **Injeção de cura** ($400, até 2): +50 de vida ao longo de 2 s.
+  - **Armadura pesada** ($6000): 200 de colete com capacete, 30% menos dano enquanto durar e 20% mais lenta. Some quando o colete chega a zero.
+  - **Botas de salto** ($500): pulo mais alto e metade do dano de queda.
+  - **Carga de demolição** ($500, 3 por compra): gruda onde cair e o botão direito detona todas de uma vez. Abre portas e quebra vidros por perto, e machuca você também.
+  - **Mina de impulso** ($400, 3 por compra): gruda na superfície e lança quem encostar, inclusive você.
+  - **Granada de rastreio** ($300): gruda e, depois de 1 s, revela inimigos num raio de 16 m através das paredes para o seu time (losango vermelho), por 6 s.
+  - **Bola de neve** ($10, 3 por compra): empurra e não causa dano.
+  - No modo Reféns o kit do CT aparece como **Kit de Resgate**.
 - **Personalização:** todas as teclas são remapeáveis em Configurações. A mira tem editor próprio e pode ser exportada e importada por código (`EBX-...`).
 - **Demos:** toda partida é gravada no navegador. No menu Esc, **Baixar demo** salva um arquivo `.ebdemo`. Em **Jogar → Assistir uma demo** você abre o arquivo e assiste com câmera livre ou seguindo um jogador, com P (pausar), [ e ] (velocidade) e R (recomeçar).
 - **Espectador:** **ASSISTIR**, ao lado de ENTRAR, ou o botão na lista de salas acompanha uma partida online pelo código. A transmissão tem 10 s de atraso para não passar informação a quem está jogando. Cabem até 8 espectadores por sala.

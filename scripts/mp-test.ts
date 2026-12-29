@@ -403,6 +403,26 @@ class TestClient {
   console.log(`18) Premier: veto 2-2-1 pela rede (capitão bot no TR), ${banned} banimentos do CT, partida em ${prs.map} jogando de ${prSnap.team}`);
   pr.close();
 
+  // 11) Equipamento extra pela rede: no Casual compra machado e injeção; no Competitivo o machado é recusado
+  const gx = await TestClient.connect();
+  const gxWel = gx.waitFor('welcome');
+  gx.send({ t: 'join', room: 'gear-' + Date.now(), name: 'Extra', team: 'CT', bots: 0, mode: 'casual', map: 'sahel' });
+  await gxWel;
+  await gx.waitFor('snap', (m) => !!m.s.me && m.s.me.canBuy, 15000);
+  gx.send({ t: 'buy', item: 'axe' });
+  gx.send({ t: 'buy', item: 'health' });
+  const gs = (await gx.waitFor('snap', (m) => m.s.me?.st.inv.melee === 'axe' && m.s.me.st.inv.nades.health === 1, 5000)).s;
+  const cx = await TestClient.connect();
+  const cxWel = cx.waitFor('welcome');
+  cx.send({ t: 'join', room: 'gearc-' + Date.now(), name: 'Comp', team: 'CT', bots: 0, mode: 'competitive', map: 'sahel' });
+  await cxWel;
+  await cx.waitFor('snap', (m) => !!m.s.me && m.s.me.canBuy, 15000);
+  const deny = cx.waitFor('snap', (m) => m.s.ev.some((e) => e.e === 'buy' && !e.ok && e.item === 'axe'), 5000);
+  cx.send({ t: 'buy', item: 'axe' });
+  await deny;
+  console.log(`19) Extras pela rede: Casual vendeu machado e injeção (dinheiro restante $${gs.me!.money}); Competitivo recusou o machado`);
+  gx.close(); cx.close();
+
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);
 })().catch((e) => { console.error('ERRO:', e); process.exit(1); });

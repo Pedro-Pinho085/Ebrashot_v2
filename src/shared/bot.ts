@@ -1,8 +1,8 @@
 import { BTN_ALT, BTN_CROUCH, BTN_FIRE, BTN_JUMP, BTN_RELOAD, BTN_USE, BTN_WALK, DT } from './constants';
 import type { Match, ServerPlayer } from './match';
 import { type V3, DEG, anglesFromDir, angleDiff, clamp, dirFromAngles } from './math';
-import { type Cmd, eyeHeight, eyePos, slotState } from './player';
-import { type GrenadeId, type WeaponId, GRENADES, WEAPONS, patternAt } from './weapons';
+import { type Cmd, eyeHeight, eyePos, meleeOf, slotState } from './player';
+import { type GrenadeId, type WeaponId, CLASSIC_GRENADES, WEAPONS, patternAt } from './weapons';
 import { inRect, rectCenter } from './map';
 
 interface DiffParams { reaction: number; turn: number; err: number; head: number; comp: number; fovCos: number; burst: number }
@@ -98,8 +98,13 @@ export class BotBrain {
     // escolha de arma
     if (!this.nadeThrow) {
       const best: WeaponId = me.inv.primary && (me.inv.primary.mag + me.inv.primary.res > 0) ? me.inv.primary.id
-        : me.inv.secondary && (me.inv.secondary.mag + me.inv.secondary.res > 0) ? me.inv.secondary.id : 'knife';
+        : me.inv.secondary && (me.inv.secondary.mag + me.inv.secondary.res > 0) ? me.inv.secondary.id : meleeOf(me);
       if (me.weapon !== best && me.weapon !== 'c4' && me.plantT === 0) cmd.wpn = best;
+      // ferido e sem inimigo à vista: aplica a injeção de cura
+      if (!tgt && me.hp < 55 && me.inv.nades.health > 0 && me.plantT === 0) {
+        cmd.wpn = me.weapon === 'health' ? '' : 'health';
+        if (me.weapon === 'health' && me.deployT <= 0 && me.throwT <= 0) fire = true;
+      } else if (me.weapon === 'health' && me.throwT > 0) cmd.wpn = '';
     }
 
     if (tgt && tgt.alive && !blind) {
@@ -125,7 +130,7 @@ export class BotBrain {
       const tol = Math.atan2(0.32, Math.max(1, d)) + 0.012 + this.p.err;
       const isRifle = def.slot === 0 && def.auto;
       const isShotgun = def.cls === 'shotgun';
-      if (me.weapon === 'knife') {
+      if (def.melee) {
         moveDir = { x: tgt.pos.x - me.pos.x, y: 0, z: tgt.pos.z - me.pos.z };
         if (d < 2 && err < 0.4) fire = true;
       } else if (slot && slot.mag === 0) {
@@ -180,7 +185,7 @@ export class BotBrain {
         if (me.weapon === n.g && me.deployT <= 0 && Math.abs(angleDiff(this.aimYaw, n.yaw)) < 0.08) { fire = true; }
         if (n.t <= 0 || me.inv.nades[n.g] === 0) { this.nadeThrow = null; this.nadeCooldown = 9 + Math.random() * 6; }
       } else if (this.lastSeenPos && now - this.lastSeenTime < 4 && this.nadeCooldown <= 0 &&
-        GRENADES.some((g) => g !== 'smoke' && me.inv.nades[g] > 0)) {
+        CLASSIC_GRENADES.some((g) => g !== 'smoke' && me.inv.nades[g] > 0)) {
         const d = Math.hypot(this.lastSeenPos.x - me.pos.x, this.lastSeenPos.z - me.pos.z);
         if (d > 7 && d < 26) this.startNade(me, this.lastSeenPos);
       }
@@ -475,5 +480,12 @@ export function botBuy(m: Match, p: ServerPlayer) {
     for (const g of nades) if (p.money >= 900 && Math.random() < 0.6) m.buy(p.id, g);
     if (p.money >= 1500 && Math.random() < 0.15) m.buy(p.id, 'decoy');
     if (p.money >= 2500 && Math.random() < 0.1) m.buy(p.id, 'zeus');
+  }
+  // modos com equipamento extra: injeção, às vezes armadura pesada, botas ou uma arma branca diferente
+  if (m.mode.gear) {
+    if (p.money >= 1200 && Math.random() < 0.5) m.buy(p.id, 'health');
+    if (p.inv.primary && !p.heavy && p.money >= 6000 && Math.random() < 0.12) m.buy(p.id, 'heavy');
+    if (p.money >= 1500 && Math.random() < 0.12) m.buy(p.id, 'exo');
+    if (p.money >= 1500 && Math.random() < 0.1) m.buy(p.id, pick<WeaponId>([['axe', 1], ['hammer', 1], ['wrench', 1]]));
   }
 }

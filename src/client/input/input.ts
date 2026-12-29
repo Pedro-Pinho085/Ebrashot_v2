@@ -3,7 +3,7 @@ import {
 } from '../../shared/constants';
 import { DEG, clamp } from '../../shared/math';
 import type { Cmd, PlayerState } from '../../shared/player';
-import { hasWeapon } from '../../shared/player';
+import { hasWeapon, meleeOf } from '../../shared/player';
 import { type GrenadeId, type WeaponId, GRENADES, WEAPONS } from '../../shared/weapons';
 import { type ControlId, type Layout, createControlEl, loadLayout } from '../hud/layout';
 import type { Settings } from '../settings';
@@ -176,9 +176,9 @@ export class Input {
     let id: WeaponId | undefined;
     if (slot === 0) id = st.inv.primary?.id;
     else if (slot === 1) id = st.inv.secondary?.id;
-    else if (slot === 2) id = st.weapon === 'knife' && (st.inv.zeus ?? 0) > 0 ? 'zeus' : 'knife'; // 3 alterna faca ↔ Zeus
+    else if (slot === 2) id = st.weapon === meleeOf(st) && (st.inv.zeus ?? 0) > 0 ? 'zeus' : meleeOf(st); // 3 alterna arma branca ↔ Zeus
     else if (slot === 3) {
-      const owned = GRENADES.filter((g) => st.inv.nades[g] > 0);
+      const owned = GRENADES.filter((g) => hasWeapon(st, g));
       if (!owned.length) return;
       const i = owned.indexOf(st.weapon as GrenadeId);
       id = owned[(i + 1) % owned.length];
@@ -201,9 +201,9 @@ export class Input {
     const l: WeaponId[] = [];
     if (st.inv.primary) l.push(st.inv.primary.id);
     if (st.inv.secondary) l.push(st.inv.secondary.id);
-    l.push('knife');
+    l.push(meleeOf(st));
     if ((st.inv.zeus ?? 0) > 0) l.push('zeus');
-    for (const g of GRENADES) if (st.inv.nades[g] > 0) l.push(g);
+    for (const g of GRENADES) if (hasWeapon(st, g)) l.push(g);
     if (st.inv.c4) l.push('c4');
     return l;
   }
@@ -412,7 +412,8 @@ export class Input {
     const el = this.els.get('weapons');
     if (!el || !st) return;
     const spans = el.querySelectorAll('span');
-    const names = [st.inv.primary?.id, st.inv.secondary?.id, st.weapon === 'zeus' ? 'zeus' : 'knife', GRENADES.find((g) => st.inv.nades[g] > 0), st.inv.c4 ? 'c4' : undefined];
+    const nade = WEAPONS[st.weapon].slot === 3 ? st.weapon : GRENADES.find((g) => hasWeapon(st, g));
+    const names = [st.inv.primary?.id, st.inv.secondary?.id, st.weapon === 'zeus' ? 'zeus' : meleeOf(st), nade, st.inv.c4 ? 'c4' : undefined];
     spans.forEach((s, i) => {
       const id = names[i] as WeaponId | undefined;
       const txt = id ? WEAPONS[id].name.replace('Granada ', '') : '—';
