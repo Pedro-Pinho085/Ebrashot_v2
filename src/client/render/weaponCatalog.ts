@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeaponId } from '../../shared/weapons';
+import { buildHD } from './guns';
 
 /**
  * Catálogo de armas de fogo procedurais (low poly), modeladas a partir da silhueta das armas reais.
@@ -11,6 +12,8 @@ import type { WeaponId } from '../../shared/weapons';
 
 /** Subconjunto do GeoBuilder usado aqui (evita import circular com models.ts). */
 export interface Geo {
+  /** peças já adicionadas (geometrias em espaço da arma) */
+  readonly parts: THREE.BufferGeometry[];
   add(geo: THREE.BufferGeometry, color: number, pos: [number, number, number], rot?: [number, number, number], scl?: [number, number, number]): Geo;
   box(w: number, h: number, d: number, color: number, pos: [number, number, number], rot?: [number, number, number]): Geo;
   cylZ(r: number, len: number, color: number, pos: [number, number, number], seg?: number, r2?: number): Geo;
@@ -266,6 +269,8 @@ function tec9(c: BuildCtx) {
 // ------------------------------------------------------------------ fuzis
 /** Monta USP-S/M4A1-S sem o silenciador (o jogador tirou com o botão direito). */
 let noSuppressor = false;
+/** O silenciador está montado na arma que está sendo construída agora? */
+export const suppressorOn = () => !noSuppressor;
 export function setNoSuppressor(v: boolean) { noSuppressor = v; }
 
 /** Família AR-15: M4A4 (guarda-mão com trilhos) e M4A1-S (guarda-mão fino + supressor). */
@@ -936,6 +941,7 @@ function zeus(c: BuildCtx) {
 
 /** Monta uma das armas do catálogo. Retorna false se o id não for do catálogo. */
 export function buildCatalogWeapon(id: WeaponId, c: BuildCtx): boolean {
+  if (buildHD(id, c)) return true;
   switch (id) {
     // -------------------------------------------------- pistolas
     case 'glock': pistol(c, { L: 0.186, h: 0.033, w: 0.028, slide: 0x1f2124, frame: K.polyGray, slant: 0.032, rail: true }); return true;

@@ -1,6 +1,8 @@
 import { injectAtmosFog } from './atmosphere';
 import * as THREE from 'three';
 import { buildCatalogWeapon, setNoSuppressor, side } from './weaponCatalog';
+import { buildHD } from './guns';
+import { B as kB, P as kP, T as kT, TX as kTX } from './guns/kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chamferBox } from './mapRich';
 import type { Team } from '../../shared/constants';
@@ -14,17 +16,51 @@ export const CLASSIC_VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true
 export const GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
 
 // ---------------------------------------------------------------- superfícies das armas
-/** Tipo de superfície por vértice: decide o padrão procedural e o brilho no WEAPON_MAT. */
-export const enum Surf { Plain = 0, Wood = 1, Metal = 2, Polymer = 3, Glass = 4, Paint = 5, Leather = 6 }
+/** Tipo de superfície por vértice: decide o padrão procedural, o relevo e o brilho no WEAPON_MAT. */
+export const enum Surf {
+  Plain = 0, Wood = 1, Metal = 2, Polymer = 3, Glass = 4, Paint = 5, Leather = 6,
+  /** aço inox (Desert Eagle, Berettas): claro, polido */
+  Stainless = 7,
+  /** alumínio anodizado preto (receptores AR, SCAR, AUG): fosco acetinado */
+  Anodized = 8,
+  /** aço fosfatizado (AK, G3, escopetas): cinza granulado */
+  Parkerized = 9,
+  /** empunhadura texturizada (pontilhado/borracha) */
+  Grip = 10,
+  /** aço oxidado (azulado): preto profundo com brilho */
+  Blued = 11,
+  /** latão/bronze */
+  Brass = 12,
+}
+
+/** Paleta das armas: cada cor tem um acabamento (o shader usa o acabamento, a skin troca só a cor). */
+export const FIN = {
+  blued: 0x30353c, bluedLight: 0x454b53, park: 0x45484b, parkDark: 0x36393c, parkGreen: 0x4a4d46,
+  anod: 0x33363a, anodGray: 0x50545a, stain: 0xb2b6ba, stainDark: 0x8d9196, polish: 0xcfd2d6,
+  poly: 0x2e3033, polyGray: 0x4a4d51, polyTan: 0x9a8560, polyOd: 0x5a6140, polyFde: 0x8c7a56,
+  grip: 0x27282b, gripTan: 0x8e7b58, gripGray: 0x3e4044, rubber: 0x212225,
+  walnut: 0x4e2a17, walnutLight: 0x6b3a1f, birch: 0x8a4520, birchLight: 0xa25528, bakelite: 0x5c1f12, plum: 0x5a2216,
+  brass: 0xb08d3c, copper: 0xa0603a,
+  od: 0x4d5636, odDark: 0x3a4229, tan: 0xa38e68, tanDark: 0x7a6a4c, sand: 0xb7a27a,
+  lens: 0x1f4f86, glassAmber: 0x8a6d2c, sight: 0xe8e8e8, dotGreen: 0x7bd35a, dotOrange: 0xff8a2a, dotRed: 0xff3b30,
+};
 
 /** Superfície das cores conhecidas da paleta das armas; o resto é deduzido pela cor. */
 const SURF_BY_COLOR = new Map<number, Surf>([
-  [0x26282b, Surf.Metal], [0x474c52, Surf.Metal], [0x6a7077, Surf.Metal], [0x303337, Surf.Metal], [0xb9bdc3, Surf.Metal],
-  [0xd8dade, Surf.Metal], [0xb08d3c, Surf.Metal], [0x1f2124, Surf.Polymer], [0x1b1c1e, Surf.Polymer], [0x2a2c30, Surf.Polymer],
+  [0x26282b, Surf.Metal], [0x474c52, Surf.Metal], [0x6a7077, Surf.Metal], [0x303337, Surf.Metal], [0xb9bdc3, Surf.Stainless],
+  [0xd8dade, Surf.Stainless], [0xb08d3c, Surf.Brass], [0x1f2124, Surf.Polymer], [0x1b1c1e, Surf.Polymer], [0x2a2c30, Surf.Polymer],
   [0x3d4045, Surf.Polymer], [0x55595e, Surf.Glass], [0x8a6d2c, Surf.Glass], [0x2d6fb3, Surf.Glass], [0x5b7a3a, Surf.Glass],
   [0x4f5a33, Surf.Paint], [0x3c4527, Surf.Paint], [0x56663a, Surf.Paint], [0x3f4c2a, Surf.Paint], [0xa8916a, Surf.Paint],
   [0x7d6b4b, Surf.Paint], [0x4a5a3a, Surf.Paint], [0xd9b200, Surf.Paint], [0x6b6b3b, Surf.Paint], [0x2a2420, Surf.Leather],
   [0x3a3029, Surf.Leather], [0x23262a, Surf.Leather], [0x3a4048, Surf.Polymer], [0xb98a68, Surf.Leather], [0x151311, Surf.Leather],
+  [FIN.blued, Surf.Blued], [FIN.bluedLight, Surf.Blued], [FIN.park, Surf.Parkerized], [FIN.parkDark, Surf.Parkerized], [FIN.parkGreen, Surf.Parkerized],
+  [FIN.anod, Surf.Anodized], [FIN.anodGray, Surf.Anodized], [FIN.stain, Surf.Stainless], [FIN.stainDark, Surf.Stainless], [FIN.polish, Surf.Stainless],
+  [FIN.poly, Surf.Polymer], [FIN.polyGray, Surf.Polymer], [FIN.polyTan, Surf.Polymer], [FIN.polyOd, Surf.Polymer], [FIN.polyFde, Surf.Polymer],
+  [FIN.grip, Surf.Grip], [FIN.gripTan, Surf.Grip], [FIN.gripGray, Surf.Grip], [FIN.rubber, Surf.Grip],
+  [FIN.walnut, Surf.Wood], [FIN.walnutLight, Surf.Wood], [FIN.birch, Surf.Wood], [FIN.birchLight, Surf.Wood], [FIN.bakelite, Surf.Polymer], [FIN.plum, Surf.Polymer],
+  [FIN.brass, Surf.Brass], [FIN.copper, Surf.Brass],
+  [FIN.od, Surf.Paint], [FIN.odDark, Surf.Paint], [FIN.tan, Surf.Paint], [FIN.tanDark, Surf.Paint], [FIN.sand, Surf.Paint],
+  [FIN.lens, Surf.Glass], [FIN.glassAmber, Surf.Glass], [FIN.sight, Surf.Paint], [FIN.dotGreen, Surf.Glass], [FIN.dotOrange, Surf.Paint], [FIN.dotRed, Surf.Glass],
 ]);
 const _hsl = { h: 0, s: 0, l: 0 };
 function surfOf(color: number): Surf {
@@ -37,14 +73,15 @@ function surfOf(color: number): Surf {
 }
 
 /**
- * Material das armas e das mãos: Phong com cor por vértice + padrão procedural em espaço do objeto
- * (veio de madeira, metal escovado, polímero pontilhado, luva de couro) e brilho por superfície.
- * Nenhuma textura externa: tudo sai de ruído no shader.
+ * Material das armas e das mãos: cor por vértice + acabamento procedural em espaço do objeto
+ * (veio de madeira, metal escovado, fosfatizado granulado, polímero e empunhadura pontilhados, couro),
+ * com relevo de verdade (a normal é perturbada pela derivada do padrão) e desgaste nas arestas
+ * (atributo `edge`, marcado na montagem nas faces finas de chanfro). Nenhuma textura externa.
  */
 export const CLASSIC_WEAPON_MAT = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 48, specular: 0x3a3a3a });
 /**
- * Versão PBR: o mesmo padrão procedural, mas a superfície também decide rugosidade e metalicidade,
- * então o metal reflete o céu do mapa (scene.environment) e o polímero fica fosco.
+ * Versão PBR: o acabamento também decide rugosidade e metalicidade, então o metal reflete o céu do
+ * mapa (scene.environment) e o polímero fica fosco.
  */
 export const WEAPON_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 });
 CLASSIC_WEAPON_MAT.onBeforeCompile = (sh) => weaponShader(sh, false);
@@ -52,15 +89,16 @@ WEAPON_MAT.onBeforeCompile = (sh) => { weaponShader(sh, true); injectAtmosFog(sh
 // personagens: névoa atmosférica igual à do mapa (senão a silhueta distante teria outro tom)
 VC_MAT.onBeforeCompile = (sh) => injectAtmosFog(sh);
 VC_MAT.customProgramCacheKey = () => 'vc-atm';
-WEAPON_MAT.customProgramCacheKey = () => 'weapon-pbr';
-CLASSIC_WEAPON_MAT.customProgramCacheKey = () => 'weapon-classic';
+WEAPON_MAT.customProgramCacheKey = () => 'weapon-pbr2';
+CLASSIC_WEAPON_MAT.customProgramCacheKey = () => 'weapon-classic2';
 function weaponShader(sh: THREE.WebGLProgramParametersWithUniforms, pbr: boolean) {
   sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float surf;\nvarying float vSurf;\nvarying vec3 vObj;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;\nvObj = position;');
+    .replace('#include <common>', '#include <common>\nattribute float surf;\nattribute float edge;\nvarying float vSurf;\nvarying float vEdge;\nvarying vec3 vObj;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;\nvEdge = edge;\nvObj = position;');
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', `#include <common>
 varying float vSurf;
+varying float vEdge;
 varying vec3 vObj;
 float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x) {
@@ -68,55 +106,141 @@ float n3(vec3 x) {
   return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
+// relevo pela derivada em tela da altura procedural (mesma ideia do bump map do three, sem textura)
+vec3 wpBump(vec3 pos, vec3 n, float h, float k) {
+  vec2 dh = vec2(dFdx(h), dFdy(h)) * k;
+  vec3 sx = normalize(dFdx(pos)), sy = normalize(dFdy(pos));
+  vec3 r1 = cross(sy, n), r2 = cross(n, sx);
+  float det = dot(sx, r1);
+  return normalize(abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2));
+}
 float surfK = 1.0;
 float surfRough = 0.6;
 float surfMetal = 0.0;
 float surfSpec = 0.6;
 float surfEnv = 0.0;
-float surfRim = 0.1;`)
+float surfRim = 0.1;
+float surfH = 0.0;
+float surfBump = 0.0;`)
     .replace('#include <color_fragment>', `#include <color_fragment>
 {
   int s = int(vSurf + 0.5);
   vec3 p = vObj;
-  if (s == 1) { // madeira: veios ao longo do comprimento (Z)
-    float w = n3(p * vec3(18.0, 60.0, 4.0)) * 5.0;
-    float ring = sin(p.y * 190.0 + p.x * 70.0 + w);
-    surfK = 0.7 + 0.3 * smoothstep(-0.2, 1.0, ring) + 0.1 * n3(p * vec3(300.0, 300.0, 25.0));
-    surfSpec = 0.35; surfRough = 0.62;
-  } else if (s == 2) { // metal: escovado no sentido do cano + manchas de desgaste
-    surfK = 0.84 + 0.2 * n3(p * vec3(500.0, 500.0, 10.0)) + 0.08 * n3(p * 40.0);
-    surfSpec = 1.7; surfRough = 0.36 + 0.14 * n3(p * 40.0); surfMetal = 0.5;
+  // pegada do pixel em metros: padrões menores que ~2 px somem (sem cintilar de longe)
+  float fw = length(fwidth(p));
+  float fine = 1.0 - smoothstep(0.0004, 0.0016, fw);
+  float mid = 1.0 - smoothstep(0.0015, 0.006, fw);
+  float wearN = n3(p * 260.0) * 0.6 + n3(p * 900.0) * 0.4;
+  float wear = vEdge * smoothstep(0.35, 0.7, wearN);
+  if (s == 1) { // madeira: veio ao longo do comprimento (Z), figura e poros
+    float w = n3(p * vec3(26.0, 90.0, 5.0)) * 6.0 + n3(p * vec3(8.0, 30.0, 1.5)) * 3.0;
+    float ring = sin(p.y * 260.0 + p.x * 90.0 + w);
+    float grain = smoothstep(-0.3, 1.0, ring);
+    float pores = n3(p * vec3(900.0, 900.0, 60.0));
+    surfK = 0.72 + 0.26 * grain + 0.1 * pores * mid - 0.06 * n3(p * 14.0);
+    surfH = (grain * 0.5 + pores * 0.3) * mid; surfBump = 0.6;
+    surfSpec = 0.5; surfRough = 0.42 + 0.12 * pores; surfEnv = 0.12;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.12, 0.95), wear * 0.6);
+  } else if (s == 2 || s == 11) { // aço (2 escovado, 11 oxidado azulado)
+    float br = n3(p * vec3(2400.0, 2400.0, 18.0));
+    surfK = 0.86 + 0.16 * br * fine + 0.07 * n3(p * 40.0);
+    surfH = br * fine * 0.4; surfBump = 0.25;
+    surfSpec = 1.6; surfRough = (s == 11 ? 0.32 : 0.36) + 0.12 * n3(p * 40.0); surfMetal = s == 11 ? 0.55 : 0.55;
     surfEnv = 0.45; surfRim = 0.22;
-  } else if (s == 3) { // polímero: pontilhado fino
-    surfK = 0.84 + 0.22 * n3(p * 480.0);
-    surfSpec = 0.45; surfRough = 0.7;
-    surfEnv = 0.08;
-  } else if (s == 4) { // vidro / plástico translúcido / lente
+    if (s == 11) diffuseColor.rgb *= vec3(0.92, 0.97, 1.08);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.41, 0.42), wear * (s == 11 ? 0.4 : 0.6));
+    surfRough = mix(surfRough, 0.2, wear); surfMetal = mix(surfMetal, 1.0, wear);
+  } else if (s == 7) { // inox: claro, polido com escovado longitudinal
+    float br = n3(p * vec3(3000.0, 3000.0, 14.0));
+    surfK = 0.9 + 0.1 * br * fine + 0.05 * n3(p * 30.0);
+    surfH = br * fine * 0.3; surfBump = 0.2;
+    surfSpec = 2.0; surfRough = 0.2 + 0.1 * n3(p * 50.0); surfMetal = 0.95;
+    surfEnv = 0.6; surfRim = 0.25;
+    surfRough = mix(surfRough, 0.12, wear);
+  } else if (s == 8) { // alumínio anodizado: acetinado, grão muito fino, arestas mostram o alumínio
+    float gr = n3(p * 1800.0);
+    surfK = 0.9 + 0.12 * gr * fine;
+    surfH = gr * fine * 0.25; surfBump = 0.3;
+    surfSpec = 0.9; surfRough = 0.44; surfMetal = 0.35; surfEnv = 0.2; surfRim = 0.16;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.5, 0.5), wear * 0.6);
+    surfMetal = mix(surfMetal, 1.0, wear); surfRough = mix(surfRough, 0.3, wear);
+  } else if (s == 9) { // fosfatizado: granulado, fosco, arestas polidas pelo uso
+    float gr = n3(p * 2600.0) * 0.6 + n3(p * 800.0) * 0.4;
+    surfK = 0.9 + 0.12 * gr * mid + 0.05 * n3(p * 25.0);
+    surfH = gr * mid * 0.4; surfBump = 0.3;
+    surfSpec = 0.8; surfRough = 0.62; surfMetal = 0.4; surfEnv = 0.18; surfRim = 0.14;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.42, 0.42), wear * 0.55);
+    surfMetal = mix(surfMetal, 1.0, wear); surfRough = mix(surfRough, 0.28, wear);
+  } else if (s == 3) { // polímero: textura fina e fosca
+    float gr = n3(p * 1500.0);
+    surfK = 0.88 + 0.16 * gr * fine + 0.05 * n3(p * 30.0);
+    surfH = gr * fine * 0.35; surfBump = 0.35;
+    surfSpec = 0.45; surfRough = 0.66; surfEnv = 0.08;
+    diffuseColor.rgb *= 1.0 + wear * 0.35;
+  } else if (s == 10) { // empunhadura: pontilhado agressivo
+    float st = smoothstep(0.3, 0.8, n3(p * 1100.0));
+    float st2 = n3(p * 3000.0);
+    surfK = 0.8 + 0.3 * st * mid + 0.08 * st2 * fine;
+    surfH = (st * 0.8 + st2 * 0.2 * fine) * mid; surfBump = 1.1;
+    surfSpec = 0.35; surfRough = 0.8; surfEnv = 0.05;
+  } else if (s == 4) { // vidro / lente
     surfK = 1.05;
-    surfSpec = 2.4; surfRough = 0.1; surfMetal = 0.2;
-    surfEnv = 0.35; surfRim = 0.3;
-  } else if (s == 5) { // pintura: grão fino + leve variação de tom
-    surfK = 0.86 + 0.12 * n3(p * 380.0) + 0.1 * n3(p * 22.0);
-    surfSpec = 0.7; surfRough = 0.5; surfMetal = 0.05;
-    surfEnv = 0.1;
+    surfSpec = 2.4; surfRough = 0.06; surfMetal = 0.2;
+    surfEnv = 0.45; surfRim = 0.35;
+  } else if (s == 5) { // pintura (cerakote): grão fino, lascas nas arestas mostram o metal
+    float gr = n3(p * 1200.0);
+    surfK = 0.88 + 0.12 * gr * fine + 0.08 * n3(p * 22.0);
+    surfH = gr * fine * 0.3; surfBump = 0.3;
+    surfSpec = 0.7; surfRough = 0.52; surfMetal = 0.04; surfEnv = 0.1;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.28, 0.29), wear * 0.85);
+    surfMetal = mix(surfMetal, 0.9, wear); surfRough = mix(surfRough, 0.3, wear);
   } else if (s == 6) { // couro / luva: poros e dobras
-    surfK = 0.8 + 0.22 * n3(p * 420.0) + 0.08 * n3(p * 60.0);
+    float po = n3(p * 420.0);
+    surfK = 0.8 + 0.22 * po + 0.08 * n3(p * 60.0);
+    surfH = po * mid * 0.5; surfBump = 0.5;
     surfSpec = 0.3; surfRough = 0.82;
     surfRim = 0.05;
+  } else if (s == 12) { // latão
+    float br = n3(p * vec3(2000.0, 2000.0, 20.0));
+    surfK = 0.9 + 0.12 * br * fine;
+    surfSpec = 1.8; surfRough = 0.3; surfMetal = 0.95; surfEnv = 0.5; surfRim = 0.2;
   }
   diffuseColor.rgb *= surfK;
 }`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (surfBump > 0.0) normal = wpBump(-vViewPosition, normal, surfH, surfBump);`)
     .replace('#include <specularmap_fragment>', pbr ? '#include <specularmap_fragment>' : '#include <specularmap_fragment>\nspecularStrength *= surfSpec;')
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = surfRough;')
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = surfMetal;')
-    // reflexo de um "céu" falso (metal/vidro) + fresnel nas bordas: dá volume sem texturas nem envMap
+    // reflexo de um "céu" falso (metal/vidro) + fresnel nas bordas: dá volume mesmo sem envMap
     .replace('#include <opaque_fragment>', `{
   vec3 vd = normalize(vViewPosition);
   float fr = pow(1.0 - clamp(abs(dot(normal, vd)), 0.0, 1.0), 3.0);
   vec3 sky = mix(vec3(0.3, 0.26, 0.2), vec3(0.95, 0.97, 1.0), clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
-  outgoingLight += (sky * diffuseColor.rgb * surfEnv + sky * fr * surfRim) * ${pbr ? '0.7' : '1.0'};
+  outgoingLight += (sky * diffuseColor.rgb * surfEnv + sky * fr * surfRim) * ${pbr ? '0.55' : '1.0'};
 }
 #include <opaque_fragment>`);
+}
+
+/**
+ * Desgaste nas arestas: faces finas (chanfros, quinas de ~1–2 mm) recebem 1. São justamente as faces que
+ * pegam no coldre, na mão e no chão; o shader clareia/poli o acabamento nelas.
+ */
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _cc = new THREE.Vector3(), _ab = new THREE.Vector3(), _ac = new THREE.Vector3();
+function edgeMask(g: THREE.BufferGeometry): Float32Array {
+  const pos = g.getAttribute('position');
+  const out = new Float32Array(pos.count);
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    _a.fromBufferAttribute(pos, i); _b.fromBufferAttribute(pos, i + 1); _cc.fromBufferAttribute(pos, i + 2);
+    const l1 = _a.distanceTo(_b), l2 = _b.distanceTo(_cc), l3 = _cc.distanceTo(_a);
+    const area2 = _ab.subVectors(_b, _a).cross(_ac.subVectors(_cc, _a)).length();
+    const alt = area2 / Math.max(l1, l2, l3, 1e-6);
+    // tampas laterais (normal ±X) são trianguladas em fatias finas: não são aresta
+    if (area2 > 0 && Math.abs(_ab.crossVectors(_ab.subVectors(_b, _a), _ac.subVectors(_cc, _a)).x) / area2 > 0.9) { out[i] = out[i + 1] = out[i + 2] = 0; continue; }
+    const e = alt < 0.0022 && Math.max(l1, l2, l3) > 0.006 ? 1 : 0;
+    out[i] = out[i + 1] = out[i + 2] = e;
+  }
+  return out;
 }
 
 const _m = new THREE.Matrix4();
@@ -145,13 +269,16 @@ export class GeoBuilder {
     const orig = color;
     if (activeSkin && this.surf) color = skinColor(activeSkin, color, skinPart++);
     _c.setHex(color);
-    // leve variação por face para o visual low poly
+    // variação mínima por face (o relevo e o acabamento já dão vida à superfície)
     for (let i = 0; i < n; i++) {
-      const f = 0.94 + (((i / 3) | 0) % 3) * 0.03;
+      const f = 0.975 + (((i / 3) | 0) % 3) * 0.0125;
       cols[i * 3] = _c.r * f; cols[i * 3 + 1] = _c.g * f; cols[i * 3 + 2] = _c.b * f;
     }
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    if (this.surf) g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(n).fill(activeSkin?.kind === 'metal' ? Surf.Metal : surfOf(orig)), 1));
+    if (this.surf) {
+      g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(n).fill(activeSkin?.kind === 'metal' ? Surf.Metal : surfOf(orig)), 1));
+      g.setAttribute('edge', new THREE.BufferAttribute(edgeMask(g), 1));
+    }
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     this.parts.push(g);
     return this;
@@ -241,7 +368,13 @@ function buildWeaponRaw(id: WeaponId): WeaponModel {
   let magPos: [number, number, number] = [0, 0, 0];
   let slidePos: [number, number, number] = [0, 0, 0];
 
-  switch (id) {
+  const ctx = {
+    g, mg, sg, muzzle, support, grip,
+    setMag: (p: [number, number, number]) => { magPos = p; },
+    setSlide: (p: [number, number, number]) => { slidePos = p; },
+  };
+  // modelos novos (guns/) têm prioridade; os casos abaixo ficam como reserva
+  if (!buildHD(id, ctx)) switch (id) {
     case 'knife': {
       // faca tática: cabo com dedeiras e anéis, guarda com espora, lâmina clip point com fio chanfrado
       side(g, [[-0.024, 0.015], [0.08, 0.013], [0.088, 0.008], [0.088, -0.012], [0.08, -0.016], [0.055, -0.016], [0.048, -0.012], [0.04, -0.018], [0.03, -0.018], [0.023, -0.012],
@@ -287,25 +420,31 @@ function buildWeaponRaw(id: WeaponId): WeaponModel {
       break;
     }
     case 'c4': {
-      g.box(0.2, 0.06, 0.12, C.tan, [0, 0, 0]);
-      g.box(0.08, 0.012, 0.06, C.polymer, [0.03, 0.035, 0]);
-      g.box(0.04, 0.012, 0.02, 0x2e5a2e, [-0.06, 0.035, -0.02]);
-      g.cylZ(0.004, 0.12, C.red, [-0.03, 0.035, 0.0], 4);
-      g.cylZ(0.004, 0.12, C.blue, [-0.04, 0.035, 0.0], 4);
-      for (let i = 0; i < 3; i++) g.box(0.06, 0.05, 0.035, 0xb7a170, [-0.06 + i * 0.065, -0.005, 0.045]);
+      // quatro blocos de explosivo plástico (tipo M112) presos com fita, teclado com visor e fios do detonador
+      for (let i = 0; i < 4; i++) {
+        const x = -75 + i * 50;
+        kP(g, [[-56, -28, 4], [56, -28, 4], [56, 24, 4], [-56, 24, 4]], 46, 0xb59a68, { x, bevel: 2.2 });
+        for (const z of [-34, 30]) kB(g, 47, -29, 25, z - 6, z + 6, 0x4a4a3c, x, 0.6);
+      }
+      kB(g, 210, -6, 4, -60, 60, 0x4a4a3c, 0, 0.6); // fita em volta de tudo
+      // teclado/visor
+      kP(g, [[-34, 24], [34, 24], [34, 38, 3], [-34, 38, 3]], 90, 0x1f2124, { x: 20, bevel: 1.6 });
+      kB(g, 52, 38, 40, -28, -10, 0x7bd35a, 6, 0.4); // visor
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) kB(g, 9, 38, 41, -4 + r * 11, 4 + r * 11, 0x55585c, -14 + k * 12, 0.6);
+      // fios e detonadores espetados nos blocos
+      kT(g, 2.2, -50, 30, 30, C.red, 6, 2.2, -50);
+      kT(g, 2.2, -50, 30, 34, C.blue, 6, 2.2, -42);
+      kT(g, 2.2, -40, 20, 30, 0xd9b200, 6, 2.2, -60);
+      for (const x of [-75, -25]) kTX(g, 4, 18, -50, 30, 0xb08d3c, x, 8);
       const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), GLOW_MAT.clone());
-      led.position.set(0.08, 0.04, -0.04);
+      led.position.set(0.075, 0.04, -0.022);
       led.name = 'led';
       root.add(led);
       muzzle.position.set(0, 0, -0.1);
       break;
     }
     default:
-      buildCatalogWeapon(id, {
-        g, mg, sg, muzzle, support, grip,
-        setMag: (p) => { magPos = p; },
-        setSlide: (p) => { slidePos = p; },
-      });
+      buildCatalogWeapon(id, ctx);
   }
   root.add(g.mesh());
   if (mg.parts.length) { const m = mg.mesh(); m.position.set(...magPos); root.add(m); mag = m; }
