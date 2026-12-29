@@ -580,6 +580,7 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 /* ---------- escolha de modo e mapa (tela Jogar) */
 .pick { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
 .pick-h { font-family: var(--cond); font-size: 14px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+.mode-group { font-family: var(--cond); font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); margin: 8px 0 4px; }
 .modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .mode-chip { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; background: var(--panel); }
 .mode-chip b { font-family: var(--cond); font-size: 19px; letter-spacing: 1px; }
@@ -758,3 +759,28 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .bench-box th, .bench-box td { padding: 3px 8px; border-bottom: 1px solid rgba(255, 255, 255, .07); text-align: right; white-space: nowrap; }
 .bench-box th:nth-child(-n+3), .bench-box td:nth-child(-n+3) { text-align: left; }
 .bench-btns { display: flex; gap: 8px; margin-top: 12px; }
+
+/* Premier: escolha e banimento */
+#veto-ov { position: fixed; inset: 0; z-index: 60; background: rgba(8, 10, 12, 0.82); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.veto-box { width: min(880px, 100%); background: var(--panel); border: 1px solid rgba(255, 255, 255, 0.08); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.veto-h { font-family: var(--cond); font-size: 24px; letter-spacing: 2px; }
+.veto-st { color: var(--muted); font-size: 15px; }
+.veto-st b { color: #fff; }
+.veto-clock { float: right; font-family: var(--cond); font-size: 18px; color: #fff; }
+.veto-maps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.veto-map { display: flex; flex-direction: column; gap: 2px; padding: 0 0 8px; text-align: left; background: var(--panel-2); overflow: hidden; }
+.veto-map b { font-family: var(--cond); font-size: 18px; letter-spacing: 1px; padding: 0 10px; }
+.veto-map small { color: var(--muted); font-size: 12px; padding: 0 10px; }
+.veto-art { height: 64px; margin-bottom: 6px; }
+.veto-map:not(:disabled):hover { outline: 2px solid #d9534f; outline-offset: -2px; }
+.veto-map.ban { opacity: 0.35; filter: grayscale(1); }
+.veto-map.ban small { color: #ff6b6b; }
+.veto-map.pick { outline: 2px solid var(--go-hi); outline-offset: -2px; }
+.veto-map.pick small { color: var(--go-hi); }
+.veto-order { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.veto-order span { padding: 3px 8px; background: var(--panel-2); color: var(--muted); }
+.veto-order span.done { opacity: 0.5; }
+.veto-order span.cur { color: #fff; outline: 1px solid var(--go-hi); }
+.veto-side { display: flex; gap: 8px; align-items: center; }
+.veto-you { color: var(--muted); font-size: 13px; }
+@media (max-width: 640px) { .veto-maps { grid-template-columns: repeat(2, 1fr); } .veto-art { height: 40px; } }

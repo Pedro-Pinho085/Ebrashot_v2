@@ -4,7 +4,7 @@ import type { ModeId } from './modes';
 export const START_RATING = 1000;
 
 /** Modos que valem rating: partidas de time com rounds e objetivo. */
-export const RANKED_MODES: readonly ModeId[] = ['competitive', 'wingman', 'hostage'];
+export const RANKED_MODES: readonly ModeId[] = ['competitive', 'premier', 'short', 'wingman', 'hostage'];
 
 export const TIERS = [
   { name: 'Bronze', min: 0, color: '#b0773f' },

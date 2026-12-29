@@ -432,6 +432,8 @@ export class SquadSession {
   updateConfig(cfg: Partial<SquadConfig>) { this.send({ t: 'squad_cfg', cfg }); }
   startMatch() { this.send({ t: 'squad_start' }); }
   kick(id: number) { this.send({ t: 'squad_kick', id }); }
+  vetoBan(map: MapId) { this.send({ t: 'veto_ban', map }); }
+  vetoSide(side: Team) { this.send({ t: 'veto_side', side }); }
   sendChat(text: string) { if (text.trim()) this.send({ t: 'chat', text: text.trim() }); }
   leave() {
     this.closed = true;

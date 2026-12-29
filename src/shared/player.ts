@@ -57,6 +57,10 @@ export interface PlayerState {
   burst: number;
   /** modo Treino: voa e atravessa paredes */
   noclip: boolean;
+  /** multiplicador da gravidade (modo de baixa gravidade) */
+  grav: number;
+  /** snipers sem imprecisão extra no ar (modo de baixa gravidade) */
+  airAim: boolean;
   /** modo Treino: reserva e granadas não acabam */
   infAmmo?: boolean;
   /** está numa escada */
@@ -102,7 +106,7 @@ export function createPlayerState(id: number): PlayerState {
     inv: { primary: null, secondary: null, nades: emptyNades(), c4: false, zeus: 0 },
     deployT: 0, nextFireT: 0, reloadT: 0, throwT: 0, throwStrength: 1, scope: 0, rescope: 0,
     recoilIdx: 0, shotInacc: 0, sinceShot: 10, shots: 0, prevBtn: 0, frozen: false, busy: false, alive: true,
-    tag: 0, burst: 0, noclip: false, ladder: false, ladderT: 0, infAmmo: false, carry: false,
+    tag: 0, burst: 0, noclip: false, grav: 1, airAim: false, ladder: false, ladderT: 0, infAmmo: false, carry: false,
   };
 }
 
@@ -175,7 +179,7 @@ export function computeInaccuracy(p: PlayerState): number {
   const speed = Math.hypot(p.vel.x, p.vel.z);
   const mv = clamp((speed - def.speed * 0.34) / (def.speed * 0.66), 0, 1);
   inacc += sp.move * mv;
-  if (!p.onGround && !p.ladder) inacc += sp.air;
+  if (!p.onGround && !p.ladder && !(p.airAim && def.cls === 'sniper')) inacc += sp.air;
   if (p.ladder) inacc += sp.move;
   const alt = !!slotState(p)?.alt;
   if (alt && def.altMode === 'silencer') inacc *= UNSUPPRESSED_SPREAD;
@@ -359,7 +363,7 @@ export function stepPlayer(p: PlayerState, cmd: Cmd, world: World, emit?: Emit) 
   } else {
     accelerate(p, wx, wz, Math.min(wishspeed, AIR_WISH_CAP), wishspeed, AIR_ACCELERATE);
   }
-  p.vel.y -= GRAVITY * DT;
+  p.vel.y -= GRAVITY * (p.grav ?? 1) * DT;
   physicsMove(p, world, jumped, emit);
 
   stepWeapon(p, cmd, pressed, emit);

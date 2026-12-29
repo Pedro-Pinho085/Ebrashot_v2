@@ -231,7 +231,8 @@ export class ViewModel {
   set team(t: Team) {
     if (t === this._team) return;
     this._team = t;
-    if (this.cur) this.buildArms(this.cur);
+    if (this.curId === 'molotov') { const id = this.curId; this.curId = ''; this.setWeapon(id); } // garrafa (TR) x incendiária (CT)
+    else if (this.cur) this.buildArms(this.cur);
   }
   /** viewmodel_fov (54..68 no CS) */
   fov = 60;
@@ -284,7 +285,7 @@ export class ViewModel {
   skinFor: (id: WeaponId) => string = () => '';
 
   private get(id: WeaponId) {
-    const skin = this.skinFor(id);
+    const skin = id === 'molotov' ? (this._team === 'CT' ? 'ct' : '') : this.skinFor(id);
     const key = skin ? `${id}|${skin}` : id;
     let m = this.models.get(key);
     if (!m) { m = buildWeapon(id, skin); this.models.set(key, m); }

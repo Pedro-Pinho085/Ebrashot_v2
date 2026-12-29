@@ -1,6 +1,6 @@
 # Ebrashot
 
-FPS tático 3D low poly para navegador, com 6 mapas e 8 modos (do Competitivo com C4 e economia ao Mata-mata, Resgate de reféns e Treino). Roda em PC e celular. Tem modo offline contra bots, multiplayer em squad com servidor autoritativo, contas com ranking Elo, demos e modo espectador. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
+FPS tático 3D low poly para navegador, com 6 mapas e 18 modos em três grupos: principais (Competitivo, Premier com escolha e banimento de mapas, Mata-mata e mais), jogos de guerra (Corrida Armamentista, Demolição, Atiradores Voadores, Retomada) e minimodos. Roda em PC e celular. Tem modo offline contra bots, multiplayer em squad com servidor autoritativo, contas com ranking Elo, demos e modo espectador. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
 
 ## Como rodar
 
@@ -84,12 +84,22 @@ Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também ab
 | Modo | Regras |
 |---|---|
 | Competitivo | 5v5, economia, MR12 (vence quem fizer 13), C4. Em 12–12, prorrogação MR3 com $12.500 até alguém vencer |
+| Premier | Competitivo com escolha e banimento de mapas antes da partida: um time bane 2, o outro bane 2, o primeiro bane o último dos 6 e o mapa que sobra é jogado; o time que não baniu por último escolhe o lado. 20 s por passo (estourou, sai aleatório). No squad decide o primeiro humano de cada time; time só de bots bane sozinho |
+| Competitivo Curto | Igual ao Competitivo, 16 rounds (vence quem fizer 9) |
 | Casual | Colete, capacete e kit grátis, 45 s de compra, abates pagam metade, 15 rounds |
 | Wingman | 2v2, só o bombsite A, vence quem fizer 9; em 8–8, prorrogação em blocos de 2 rounds |
 | Mata-mata | Todos contra todos, 10 min. Você escolhe as armas na loja (B) e elas voltam a cada renascimento; a troca vale na hora até o 1º tiro (10 s). "Armas aleatórias" é opcional e vem desligada. Placar por pontos (armas mais fracas e headshot valem mais); a cada 90 s uma arma bônus vale +50% por 30 s |
 | Corrida Armamentista | 2 abates por nível (16 níveis); facada rebaixa a vítima um nível; vence quem matar com a faca no último nível |
+| Mata-mata: Time x Time | Mata-mata com renascimento, TR contra CT; cada abate soma 1 ponto para o time |
+| Mata-mata Clássico em Equipe | Igual, mas o time soma os pontos do Mata-mata (armas fracas e headshot valem mais) |
+| Demolição | Bomba só no bombsite A, sem loja. Todos começam de rifle e quem mata no round desce para uma arma mais difícil (10 degraus, do rifle à Five-SeveN). 20 rounds |
+| Atiradores Voadores | Gravidade a 40%, só SSG 08 e faca, e a SSG 08 é precisa no ar. 16 rounds |
 | Retomada | A C4 já começa plantada; 4 CT contra 3 TR. No congelamento cada jogador escolhe 1 de 3 cartas (B): pistolas no 1º round, armas leves no 2º e 3º, rifles a partir do 4º; no máximo uma AWP por time |
 | Resgate | 5v5 sem C4. Os reféns ficam do lado TR; o CT segura E por 2,5 s (1 s com kit) para pegar um e anda 20% mais devagar carregando. Levar até a base CT vence o round e paga $1000; se o tempo acabar, vence o TR. MR8 (vence quem fizer 9) |
+| Especialista em Armas | Competitivo em que cada arma só pode ser comprada uma vez por partida por jogador. 16 rounds |
+| Só Headshot | Mata-mata todos contra todos em que bala só causa dano na cabeça (faca, granadas e Zeus valem). 8 min |
+| Faca e Choque | Só faca, Zeus e uma HE por round, sem bomba; round que acaba no tempo vai para quem tem mais vivos (empate: CT). 16 rounds |
+| Disciplina de Gatilho | Competitivo em que cada disparo que não acerta ninguém tira 5 de vida do atirador (na escopeta conta o disparo inteiro). 16 rounds |
 | Treino | Sem limite de tempo, $16.000 e compra liberada em qualquer lugar, munição e granadas infinitas, bots parados como alvos. V liga o voo livre (noclip) e, com granada na mão, aparece a trajetória prevista |
 
 Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.

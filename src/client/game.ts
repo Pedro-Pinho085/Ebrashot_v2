@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DT, type Team, TICK_RATE } from '../shared/constants';
 import { type MapData, inRect } from '../shared/map';
 import { buildMap } from '../shared/maps';
-import { MODES, type ModeDef, ARMS_RACE } from '../shared/modes';
+import { MODES, type ModeDef, ARMS_RACE, DEMOLITION } from '../shared/modes';
 import { type V3, DEG, angleDiff, clamp, dirFromAngles, lerp } from '../shared/math';
 import {
   type Cmd, type Intent, type PlayerState, clonePlayerState, computeInaccuracy, eyeHeight, hitTestPlayer, slotState, stepPlayer, throwParams,
@@ -568,7 +568,7 @@ export class Game {
       }
       m.root.visible = pn.id !== specId;
       m.root.position.set(r.pos.x, r.pos.y, r.pos.z);
-      setCharacterWeapon(m, pn.w, pn.sk);
+      setCharacterWeapon(m, pn.w, pn.w === 'molotov' && pn.tm === 'CT' ? 'ct' : pn.sk);
       poseCharacter(m, 'aim');
       const speed = Math.hypot(pn.vx, pn.vz);
       if (pn.a) {
@@ -1164,7 +1164,11 @@ export class Game {
         const next = ARMS_RACE[lvl + 1];
         hint = `Arma ${lvl + 1}/${ARMS_RACE.length} · ${me.lk ?? 0}/2 abates${next ? ` · próxima: ${next === 'knife' ? 'Faca dourada' : WEAPONS[next].name}` : ' · mate com a faca para vencer!'}`;
       }
-      if (this.mode.id === 'deathmatch') {
+      if (this.mode.demolition && snap.round.phase !== 'live') {
+        const lvl = me.lvl ?? 0;
+        hint = `Demolição: arma ${lvl + 1}/${DEMOLITION.length}. Um abate no round desce um degrau no próximo`;
+      }
+      if (this.mode.dm) {
         hint = me.bonus ? `Arma bônus: ${WEAPONS[me.bonus].name} (+50% pontos)` : '';
         if (me.buyNow && !this.hud.buyOpen) hint = this.mobile ? 'Toque em $ para escolher suas armas' : 'B: escolher armas (trocam na hora até o 1º tiro)';
       }
@@ -1275,7 +1279,7 @@ export class Game {
       const rank = snap.players.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d).findIndex((p) => p.id === me.id);
       podium = me.k > 0 ? rank + 1 : 0; // sem abates não há pódio (evita ganhar parado)
     }
-    const won = this.mode.respawn ? podium === 1 : win === this.team;
+    const won = this.mode.respawn && (this.mode.ffa || this.mode.id === 'armsrace') ? podium === 1 : win === this.team;
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
     if (account()) {
       // contra bots com conta: credita na conta (o servidor limita por dia, já que não tem como conferir)

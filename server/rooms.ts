@@ -9,6 +9,7 @@ import { MODES, isModeId } from '../src/shared/modes';
 import type { ClientMsg, MatchStat, PublicRoomInfo, RoundHist, RoomStatus, ServerMsg, SquadConfig, SquadState, SquadTeam } from '../src/shared/protocol';
 import { SHOP } from '../src/shared/weapons';
 import { RANKED_MODES } from '../src/shared/ranks';
+import { VETO_STEP_MS, type VetoState, newVeto, vetoAuto, vetoBan, vetoSide, vetoTurn } from '../src/shared/veto';
 import { type Account, type Participant, accountByToken, accountNameTaken, cooldownLeft, penalizeAbandon, recordMatch } from './accounts';
 
 const MAX_PER_ROOM = 10;
@@ -18,7 +19,7 @@ const SPECTATE_DELAY_MS = 10_000;
 const MAX_ROOMS = 50;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LEN = 6;
-const VALID_ROUNDS = new Set([8, 16, 24]);
+const VALID_ROUNDS = new Set([8, 16, 24, 30]);
 
 /** Quanto tempo a vaga de quem caiu fica reservada (um bot joga por ele nesse meio tempo). */
 const RECONNECT_GRACE_MS = 60_000;
@@ -86,6 +87,10 @@ class Room {
   private specQueue: { at: number; data: string }[] = [];
   private last = performance.now();
   private timer: NodeJS.Timeout | null = null;
+  /** Premier: escolha e banimento antes da partida (a sala continua em 'lobby') */
+  veto: VetoState | null = null;
+  private vetoTimer: NodeJS.Timeout | null = null;
+  private vetoPassed = false;
 
   constructor(public code: string, public name: string, cfg: SquadConfig, startImmediately = false) {
     this.cfg = cfg;
@@ -249,6 +254,7 @@ class Room {
       you: c.memberId,
       max: this.max(),
       cfg: { ...this.cfg },
+      ...(this.veto ? { veto: { ...this.veto, cap: { T: this.captain('T'), CT: this.captain('CT') } } } : {}),
       members: this.clients.map((m) => ({
         id: m.memberId,
         name: m.name,
@@ -312,6 +318,9 @@ class Room {
       if (banned) return `${banned.name} está suspenso de ranqueadas por abandono (${Math.ceil(cooldownLeft(banned.account!) / 60000)} min)`;
     }
 
+    if (MODES[this.cfg.mode].veto && !this.vetoPassed) { this.beginVeto(); return null; }
+    this.vetoPassed = false;
+
     const m = this.newMatch();
     const cap = this.teamCaps();
 
@@ -353,8 +362,63 @@ class Room {
     return null;
   }
 
+  /** Capitão do time no veto: o primeiro humano conectado do time (0 = bot decide). */
+  captain(t: Team): number {
+    return this.clients.find((c) => c.connected && c.team === t)?.memberId ?? 0;
+  }
+
+  /** Premier: fixa os times (quem está em "auto" é distribuído agora) e abre o veto. */
+  private beginVeto() {
+    const cap = this.teamCaps();
+    let nT = this.clients.filter((c) => c.team === 'T').length, nCT = this.clients.filter((c) => c.team === 'CT').length;
+    for (const c of this.clients) {
+      if (c.team !== 'auto') continue;
+      c.team = nT / cap.T <= nCT / cap.CT ? 'T' : 'CT';
+      if (c.team === 'T') nT++; else nCT++;
+    }
+    this.veto = newVeto();
+    this.broadcastChat('Sistema', 'Premier: escolha e banimento de mapas começou (2-2-1).');
+    this.vetoTimer = setInterval(() => this.vetoStep(), 250);
+    this.broadcastSquad();
+  }
+
+  /** Bots e tempo esgotado jogam sozinhos; terminou → começa a partida no mapa que sobrou. */
+  vetoStep() {
+    const v = this.veto;
+    if (!v) return;
+    const t = vetoTurn(v);
+    if (t) {
+      const now = Date.now();
+      const bot = !this.captain(t);
+      if ((bot && now - (v.deadline - VETO_STEP_MS) > 1200) || now > v.deadline) { vetoAuto(v, now); this.broadcastSquad(); }
+      if (vetoTurn(v)) return;
+    }
+    if (this.vetoTimer) clearInterval(this.vetoTimer);
+    this.vetoTimer = null;
+    this.cfg.map = v.map!;
+    // o time que escolheu o lado começa nele: se escolheu o outro lado, os times trocam
+    if (v.side !== v.sidePicker) for (const c of this.clients) if (c.team !== 'auto') c.team = c.team === 'T' ? 'CT' : 'T';
+    this.broadcastChat('Sistema', `Mapa: ${v.map}. ${v.sidePicker === 'T' ? 'TR' : 'CT'} escolheu começar de ${v.side === 'T' ? 'TR' : 'CT'}.`);
+    this.veto = null;
+    this.vetoPassed = true;
+    const err = this.startMatchFromLobby();
+    if (err) { this.vetoPassed = false; this.broadcastChat('Sistema', err); this.broadcastSquad(); }
+  }
+
+  /** Jogada do capitão humano. */
+  vetoAct(c: Client, act: { map?: MapId; side?: Team }): string | null {
+    const v = this.veto;
+    if (!v) return 'Não há veto em andamento';
+    if (c.team === 'auto' || this.captain(c.team) !== c.memberId) return 'Só o capitão do time escolhe';
+    const err = act.map ? vetoBan(v, c.team, act.map) : act.side ? vetoSide(v, c.team, act.side) : 'Jogada inválida';
+    if (err) return err;
+    this.broadcastSquad();
+    this.vetoStep();
+    return null;
+  }
+
   kick(targetMemberId: number): boolean {
-    if (this.status !== 'lobby') return false;
+    if (this.status !== 'lobby' || this.veto) return false;
     const idx = this.clients.findIndex((c) => c.memberId === targetMemberId);
     if (idx === -1 || targetMemberId === this.hostId) return false;
     const target = this.clients[idx];
@@ -430,6 +494,8 @@ class Room {
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.vetoTimer) clearInterval(this.vetoTimer);
+    this.vetoTimer = null;
     for (const w of this.spectators) { try { w.close(); } catch { /* */ } }
     this.spectators = [];
   }
@@ -600,8 +666,18 @@ export function attachGameServer(http: Server) {
           break;
         }
 
-        case 'squad_team': {
+        case 'veto_ban':
+        case 'veto_side': {
           if (!client || client.room.status !== 'lobby') return;
+          const err = msg.t === 'veto_ban'
+            ? (isMapId(msg.map) ? client.room.vetoAct(client, { map: msg.map }) : 'Mapa inválido')
+            : (msg.side === 'T' || msg.side === 'CT' ? client.room.vetoAct(client, { side: msg.side }) : 'Lado inválido');
+          if (err) send(ws, { t: 'error', msg: err });
+          break;
+        }
+
+        case 'squad_team': {
+          if (!client || client.room.status !== 'lobby' || client.room.veto) return;
           if (msg.team !== 'T' && msg.team !== 'CT' && msg.team !== 'auto') return;
           client.team = msg.team;
           client.room.broadcastSquad();
@@ -616,7 +692,7 @@ export function attachGameServer(http: Server) {
         }
 
         case 'squad_cfg': {
-          if (!client || client.room.status !== 'lobby') return;
+          if (!client || client.room.status !== 'lobby' || client.room.veto) return;
           if (client.memberId !== client.room.hostId) {
             send(ws, { t: 'error', msg: 'Apenas o líder pode alterar as configurações.' });
             return;
@@ -627,7 +703,7 @@ export function attachGameServer(http: Server) {
         }
 
         case 'squad_start': {
-          if (!client || client.room.status !== 'lobby') return;
+          if (!client || client.room.status !== 'lobby' || client.room.veto) return;
           if (client.memberId !== client.room.hostId) {
             send(ws, { t: 'error', msg: 'Apenas o líder pode iniciar a partida.' });
             return;

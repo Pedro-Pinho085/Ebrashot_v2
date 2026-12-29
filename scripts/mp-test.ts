@@ -364,6 +364,45 @@ class TestClient {
   console.log(`17) Espectador recebeu a partida com ${waited.toFixed(1)} s de atraso, sem jogador próprio; código inexistente recusado`);
   sp.close(); noSp.close(); v1.close(); v2.close();
 
+  // 10) Premier: escolha e banimento pela rede (capitão humano no CT, capitão bot no TR) e início no mapa que sobrou
+  const pr = await TestClient.connect();
+  const prSq = pr.waitFor('squad');
+  pr.send({ t: 'create_squad', name: 'Capitao', cfg: { botsPerTeam: 1, mode: 'premier', map: 'sahel', isPrivate: true } });
+  await prSq;
+  pr.send({ t: 'squad_team', team: 'CT' });
+  await pr.waitFor('squad', (m) => m.s.members[0]?.team === 'CT');
+  const vetoOpen = pr.waitFor('squad', (m) => !!m.s.veto);
+  pr.send({ t: 'squad_start' });
+  const vs = (await vetoOpen).s.veto!;
+  assert.equal(vs.cap.CT, (await vetoOpen).s.you, 'Quem está sozinho no CT deveria ser o capitão');
+  assert.equal(vs.cap.T, 0, 'TR sem humanos: capitão bot');
+  const notTurn = pr.waitFor('error', undefined, 3000);
+  pr.send({ t: 'squad_team', team: 'T' }); // ignorado durante o veto
+  // banir fora da vez gera erro; na vez, bane o primeiro mapa livre
+  let banned = 0;
+  const prStarted = pr.waitFor('started', undefined, 30000);
+  let lastMap = '';
+  const onSquad = (st: SquadState) => {
+    const v = st.veto;
+    if (!v) return;
+    if (v.map) lastMap = v.map;
+    const turn = v.bans.length < v.order.length ? v.order[v.bans.length] : v.side ? null : v.sidePicker;
+    if (turn !== 'CT') return;
+    if (!v.map) { const left = v.pool.filter((m) => !v.bans.some((b) => b.map === m)); pr.send({ t: 'veto_ban', map: left[0] }); banned++; }
+    else pr.send({ t: 'veto_side', side: 'T' });
+  };
+  const seenSquads = pr.squads.length;
+  const poll = setInterval(() => { for (const st of pr.squads.splice(seenSquads)) onSquad(st); }, 50);
+  pr.send({ t: 'veto_ban', map: vs.order[0] === 'CT' ? 'nao_existe' as any : vs.pool[0] });
+  await notTurn;
+  const prs = await prStarted;
+  clearInterval(poll);
+  assert.ok(banned >= 2, `O capitão CT deveria ter banido 2 ou 3 mapas (baniu ${banned})`);
+  assert.ok(lastMap && prs.map === lastMap, `A partida deveria começar no mapa que sobrou (${lastMap} x ${prs.map})`);
+  const prSnap = (await pr.waitFor('snap')).s;
+  console.log(`18) Premier: veto 2-2-1 pela rede (capitão bot no TR), ${banned} banimentos do CT, partida em ${prs.map} jogando de ${prSnap.team}`);
+  pr.close();
+
   console.log('TODOS OS TESTES DE SQUAD E MULTIPLAYER PASSARAM!');
   setTimeout(() => process.exit(0), 200);
 })().catch((e) => { console.error('ERRO:', e); process.exit(1); });

@@ -317,8 +317,8 @@ export class BotBrain {
     const map = m.map;
     if (m.phase !== 'live' && m.phase !== 'post') return { kind: 'none' };
     if (m.roundElapsed < this.startDelay) return { kind: 'none' };
-    if (m.mode.respawn) {
-      // mata-mata / corrida armamentista: caça o último inimigo visto/ouvido ou patrulha o mapa
+    if (m.mode.respawn || (!m.mode.bomb && !m.mode.hostage)) {
+      // mata-mata / rounds sem objetivo / corrida armamentista: caça o último inimigo visto/ouvido ou patrulha o mapa
       const hunt = this.lastSeenPos && now - this.lastSeenTime < 5 ? this.lastSeenPos : this.heardPos && now - this.heardTime < 4 ? this.heardPos : null;
       if (hunt) return { kind: 'pos', pos: hunt, node: m.nav.nearest(hunt) };
       const nodes = map.nav.nodes;

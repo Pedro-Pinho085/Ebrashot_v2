@@ -5,6 +5,7 @@ import type { Cmd, PlayerState } from './player';
 import type { BuyItemId, GrenadeId, WeaponId } from './weapons';
 import type { MapId } from './maps';
 import type { ModeId } from './modes';
+import type { VetoState } from './veto';
 
 export type Phase = 'freeze' | 'live' | 'post' | 'over';
 
@@ -140,7 +141,7 @@ export type RoomStatus = 'lobby' | 'playing';
 export interface SquadConfig {
   botsPerTeam: number; // 0..5 (0 = sem bots, ideal para 1v1 / 5v5 fechado)
   difficulty: number; // 0..3
-  maxRounds: number; // 8 | 16 | 24 (só vale no Competitivo; os outros modos usam o próprio limite)
+  maxRounds: number; // 8 | 16 | 24 | 30 (só vale no Competitivo; os outros modos usam o próprio limite)
   isPrivate: boolean;
   mode: ModeId;
   map: MapId;
@@ -163,6 +164,8 @@ export interface SquadState {
   max: number;
   cfg: SquadConfig;
   members: SquadMember[];
+  /** Premier: escolha e banimento em andamento e o capitão de cada time (id de membro; 0 = bot) */
+  veto?: VetoState & { cap: Record<Team, number> };
 }
 
 export interface PublicRoomInfo {
@@ -189,6 +192,9 @@ export type ClientMsg =
   | { t: 'squad_cfg'; cfg: Partial<SquadConfig> }
   | { t: 'squad_start' }
   | { t: 'squad_kick'; id: number }
+  /** Premier: o capitão bane um mapa ou escolhe o lado */
+  | { t: 'veto_ban'; map: MapId }
+  | { t: 'veto_side'; side: Team }
   | { t: 'cmd'; c: Cmd[] }
   | { t: 'buy'; item: BuyItemId }
   /** Retomada: escolhe a carta i */

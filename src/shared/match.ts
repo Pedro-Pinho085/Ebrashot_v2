@@ -8,7 +8,7 @@ import {
 import { type GrenadeProj, stepGrenade } from './grenades';
 import { type MapData, inRect, rectCenter } from './map';
 import { type MapId, buildMap, ensureNav } from './maps';
-import { ARMS_RACE, ARMS_RACE_KILLS, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
+import { ARMS_RACE, ARMS_RACE_KILLS, DEMOLITION, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
 import { isSkinId } from './skins';
 import { RADIO, calloutAt } from './callouts';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
@@ -22,6 +22,10 @@ import { type BuyItemId, type GrenadeId, type WeaponId, GRENADES, MAX_GRENADES, 
 import { World, rayBox, resistOf } from './world';
 
 export interface ServerPlayer extends PlayerState {
+  /** Especialista em Armas: armas já compradas nesta partida */
+  bought: Set<string>;
+  /** Disciplina de Gatilho: o disparo atual (todos os chumbos) acertou alguém */
+  volleyHit: boolean;
   name: string;
   team: Team;
   isBot: boolean;
@@ -218,7 +222,7 @@ export class Match {
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
       spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
       dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {},
-      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false, hostT: 0,
+      dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false, hostT: 0, bought: new Set<string>(), volleyHit: false,
     });
     if (isBot) p.brain = new BotBrain(this.opts.difficulty);
     this.players.set(id, p);
@@ -305,7 +309,7 @@ export class Match {
       p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.c4 = false; p.inv.zeus = 0;
       p.armor = 0; p.helmet = false; p.kit = false;
     }
-    if (!p.inv.secondary) {
+    if (!p.inv.secondary && !this.mode.loadout && !this.mode.demolition) {
       const id: WeaponId = p.team === 'T' ? 'glock' : 'usp';
       p.inv.secondary = { id, mag: WEAPONS[id].mag, res: WEAPONS[id].reserve };
     }
@@ -352,6 +356,7 @@ export class Match {
     p.spawnTime = this.time; p.respawnAt = 0; p.protectUntil = this.time + this.mode.protect; p.firedSinceSpawn = false;
     this.applyLoadout(p);
     p.infAmmo = this.mode.practice;
+    p.grav = this.mode.gravity; p.airAim = this.mode.airAim;
     p.brain?.onSpawn(this, p);
     p.plantT = 0; p.defuseT = 0; p.flashEnd = 0; p.dmgFrom.clear(); p.burnAcc = 0;
     p.scope = 0; p.rescope = 0; p.reloadT = 0; p.throwT = 0; p.recoilIdx = 0; p.shotInacc = 0; p.nextFireT = 0; p.deployT = 0;
@@ -370,7 +375,22 @@ export class Match {
         const def = WEAPONS[w];
         p.inv[def.slot === 0 ? 'primary' : 'secondary'] = { id: w, mag: def.mag, res: def.reserve };
       }
-    } else if (m.id === 'deathmatch') {
+    } else if (m.loadout || m.demolition) {
+      const L = m.loadout;
+      p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
+      const give = (tw: Parameters<typeof teamWeapon>[0] | null) => {
+        if (!tw) return;
+        const w = teamWeapon(tw, p.team), def = WEAPONS[w];
+        p.inv[def.slot === 0 ? 'primary' : 'secondary'] = { id: w, mag: def.mag, res: def.reserve };
+      };
+      if (m.demolition) give(DEMOLITION[Math.min(p.level, DEMOLITION.length - 1)]);
+      else if (L) {
+        give(L.primary); give(L.secondary);
+        for (const [g, n] of Object.entries(L.nades ?? {})) p.inv.nades[g as GrenadeId] = n ?? 0;
+        if (L.zeus) p.inv.zeus = 1;
+        if (L.armor) { p.armor = 100; p.helmet = !!L.helmet; }
+      }
+    } else if (m.dm) {
       // a arma escolhida na loja volta a cada renascimento; sorteio só para quem ligou (e bots)
       const rnd = p.dmRandom || (p.isBot && !p.away);
       const pick = <T,>(l: T[]) => l[Math.floor(Math.random() * l.length)];
@@ -742,8 +762,15 @@ export class Match {
     this.world.off.clear(); // portas fechadas e vidros novos a cada round
     let ctKits = 0;
     for (const p of this.players.values()) {
+      if (this.mode.demolition) {
+        if (this.round === 1 || (this.otBase === 0 && this.round === this.maxRounds / 2 + 1)) p.level = 0;
+        else if (p.roundKills > 0 && p.level < DEMOLITION.length - 1) {
+          p.level++;
+          this.toPlayer(p, { e: 'msg', text: `Abate no round: próxima arma ${WEAPONS[teamWeapon(DEMOLITION[p.level], p.team)].name}` });
+        }
+      }
       p.roundKills = 0; p.flashedBy = 0; p.flashedUntil = 0;
-      if (!p.alive || this.mode.retake || this.mode.respawn) this.giveDefaults(p, true);
+      if (!p.alive || this.mode.retake || this.mode.respawn || this.mode.loadout || this.mode.demolition) this.giveDefaults(p, true);
       else this.giveDefaults(p, false);
       p.inv.c4 = false;
       if (this.mode.respawn && this.round === 1) { p.level = 0; p.lvlKills = 0; }
@@ -948,6 +975,8 @@ export class Match {
     }
     const price = free || this.mode.practice ? 0 : priceFor(item, p.team, p.armor, p.helmet);
     if (p.money < price) return fail('Dinheiro insuficiente');
+    const once = this.mode.onceWeapons && item in WEAPONS && WEAPONS[item as WeaponId].slot <= 1;
+    if (once && p.bought.has(item)) return fail('Especialista: você já comprou essa arma nesta partida');
     if (item === 'vest') { if (p.armor >= 100) return fail('Colete já está completo'); p.armor = 100; }
     else if (item === 'vesthelm') { if (p.armor >= 100 && p.helmet) return fail('Já equipado'); p.armor = 100; p.helmet = true; }
     else if (item === 'kit') { if (p.team !== 'CT') return fail('Apenas CT'); if (p.kit) return fail('Já possui kit'); p.kit = true; }
@@ -972,6 +1001,7 @@ export class Match {
       } else return fail('Item inválido');
     }
     p.money -= price;
+    if (once) p.bought.add(item);
     this.toPlayer(p, { e: 'buy', ok: true, item });
     return true;
   }
@@ -994,7 +1024,7 @@ export class Match {
         for (const p of this.players.values()) {
           if (!p.alive && p.respawnAt > 0 && this.time >= p.respawnAt) { this.giveDefaults(p, !this.mode.practice); this.spawn(p); }
         }
-        if (this.mode.id === 'deathmatch') this.stepDmBonus();
+        if (this.mode.dm) this.stepDmBonus();
       }
     }
 
@@ -1068,7 +1098,14 @@ export class Match {
       if (aCT === 0 && nCT > 0) { this.endRound('T', 'elim'); return; }
       if (this.mode.hostage && this.stepHostages()) return;
       this.phaseLeft -= DT;
-      if (this.phaseLeft <= 0) this.endRound(this.mode.hostage ? 'T' : 'CT', 'time');
+      if (this.phaseLeft <= 0) {
+        let win: Team = this.mode.hostage ? 'T' : 'CT';
+        if (!this.mode.bomb && !this.mode.hostage) {
+          const alive = (t: Team) => this.teamPlayers(t).filter((x) => x.alive).length;
+          win = alive('T') > alive('CT') ? 'T' : 'CT';
+        }
+        this.endRound(win, 'time');
+      }
     }
   }
 
@@ -1159,7 +1196,17 @@ export class Match {
   // ------------------------------------------------------------ combate
   private handleIntent(p: ServerPlayer, i: Intent, cmd: Cmd) {
     switch (i.type) {
-      case 'shot': p.protectUntil = 0; p.firedSinceSpawn = true; this.processShot(p, i.origin, i.dir, i.weapon, cmd.rt, i.pellet ?? 0); break;
+      case 'shot': {
+        p.protectUntil = 0; p.firedSinceSpawn = true;
+        const pi = i.pellet ?? 0;
+        const hit = this.processShot(p, i.origin, i.dir, i.weapon, cmd.rt, pi);
+        p.volleyHit = pi === 0 ? hit : p.volleyHit || hit;
+        const last = Math.max(0, (WEAPONS[i.weapon].pellets ?? 1) - 1);
+        if (this.mode.missDmg > 0 && pi === last && !p.volleyHit && this.phase === 'live' && p.alive) {
+          this.damage(p, null, this.mode.missDmg, 1, HG_LEGS, 'world', false, p.pos);
+        }
+        break;
+      }
       case 'melee': this.processMelee(p, i.origin, i.dir, i.heavy); break;
       case 'throw': {
         this.grenades.push({ id: this.nextEnt++, g: i.g, owner: p.id, team: p.team, pos: { ...i.origin }, vel: { ...i.vel }, age: 0, floorHit: false });
@@ -1199,7 +1246,8 @@ export class Match {
     return cur;
   }
 
-  private processShot(p: ServerPlayer, origin: V3, dir: V3, wid: WeaponId, rt: number, pellet = 0) {
+  /** Processa um tiro (ou chumbo). Devolve se acertou um jogador. */
+  private processShot(p: ServerPlayer, origin: V3, dir: V3, wid: WeaponId, rt: number, pellet = 0): boolean {
     const def = WEAPONS[wid];
     if (!pellet) this.noises.push({ pos: { ...origin }, time: this.time, id: p.id, team: p.team });
     const poses = this.posesFor(p, rt);
@@ -1215,7 +1263,7 @@ export class Match {
     let power = def.penetration, dmg = def.damage, pen = 0;
     let endT = def.range;
     let si = 0;
-    let stopped = false;
+    let stopped = false, hitPlayer = false;
     const at = (t: number): V3 => ({ x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t });
     const passSegsUntil = (limit: number) => {
       while (si < segs.length && segs[si].tIn < limit) {
@@ -1241,14 +1289,16 @@ export class Match {
       let d = dmg * Math.pow(def.rangeMod, h.t / 12.7) * HG_MULT[h.group];
       endT = h.t;
       this.shotSmoke = this.smokeBlocks(origin, at(h.t));
-      this.damage(v, p, d, def.armorPen, h.group, wid, pen > 0, at(h.t));
+      if (!this.mode.hsOnly || h.group === HG_HEAD) this.damage(v, p, d, def.armorPen, h.group, wid, pen > 0, at(h.t));
       this.shotSmoke = false;
+      hitPlayer = true;
       stopped = true;
       break;
     }
     if (!stopped) passSegsUntil(def.range);
     const alt = !!slotState(p, wid)?.alt;
     this.broadcast({ e: 'shot', id: p.id, w: wid, o: { ...origin }, end: at(Math.min(endT, def.range)), sup: !!shotSound(def, alt).suppressed, ...(pellet ? { pi: pellet } : {}) });
+    return hitPlayer;
   }
 
   private processMelee(p: ServerPlayer, origin: V3, dir: V3, heavy: boolean) {
@@ -1331,14 +1381,15 @@ export class Match {
         if (w !== 'bomb' && w !== 'world' && WEAPONS[w].cls === 'sniper' && k.scope === 0 && k.rescope === 0) flags.ns = true;
         if (this.shotSmoke) flags.sm = true;
         if (k.flashEnd > this.time + 0.3) flags.bl = true;
-        if (this.mode.respawn && !this.mode.ffa) this.score[k.team]++;
+        if (this.mode.respawn && !this.mode.ffa && this.mode.dmTeam !== 'points') this.score[k.team]++;
         if (this.mode.buy === 'econ') {
           const reward = w === 'bomb' || w === 'world' ? 0 : Math.round(WEAPONS[w].killReward * this.mode.killRewardMul);
           this.addMoney(k, reward, `Eliminação (${w === 'bomb' || w === 'world' ? '' : WEAPONS[w].name})`);
         }
-        if (this.mode.id === 'deathmatch' && w !== 'bomb' && w !== 'world') {
+        if (this.mode.dm && w !== 'bomb' && w !== 'world') {
           const pts = dmPoints(WEAPONS[w].cls, hs, w === this.dmBonus);
           k.pts += pts;
+          if (this.mode.dmTeam === 'points') this.score[k.team] += pts;
           this.toPlayer(k, { e: 'money', id: k.id, amount: pts, why: w === this.dmBonus ? 'Pontos (arma bônus)' : 'Pontos' });
         }
         if (this.mode.id === 'armsrace') arWin = this.armsRaceKill(k, v, w);

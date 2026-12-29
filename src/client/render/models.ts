@@ -252,6 +252,7 @@ const _c = new THREE.Color();
 /** Skin aplicada às armas montadas agora (só durante buildWeapon). */
 let activeSkin: SkinDef | null = null;
 let skinPart = 0;
+let incendiary = false;
 
 export class GeoBuilder {
   parts: THREE.BufferGeometry[] = [];
@@ -351,7 +352,9 @@ export function buildWeapon(id: WeaponId, skin = ''): WeaponModel {
   activeSkin = def && firearm ? def : null;
   skinPart = 0;
   setNoSuppressor(ns);
-  try { return buildWeaponRaw(id); } finally { activeSkin = null; setNoSuppressor(false); }
+  // 'ct' na molotov: granada incendiária do CT
+  incendiary = id === 'molotov' && skin === 'ct';
+  try { return buildWeaponRaw(id); } finally { activeSkin = null; setNoSuppressor(false); incendiary = false; }
 }
 
 function buildWeaponRaw(id: WeaponId): WeaponModel {
@@ -374,7 +377,7 @@ function buildWeaponRaw(id: WeaponId): WeaponModel {
     setSlide: (p: [number, number, number]) => { slidePos = p; },
   };
   // modelos novos (guns/) têm prioridade; os casos abaixo ficam como reserva
-  if (!buildHD(id, ctx)) switch (id) {
+  if (!buildHD(incendiary ? 'incendiary' : id, ctx)) switch (id) {
     case 'knife': {
       // faca tática: cabo com dedeiras e anéis, guarda com espora, lâmina clip point com fio chanfrado
       side(g, [[-0.024, 0.015], [0.08, 0.013], [0.088, 0.008], [0.088, -0.012], [0.08, -0.016], [0.055, -0.016], [0.048, -0.012], [0.04, -0.018], [0.03, -0.018], [0.023, -0.012],

@@ -97,6 +97,19 @@ export function molotov(c: BuildCtx) {
   c.muzzle.position.set(0, 0, -0.05);
 }
 
+// ------------------------------------------------------------------ granada incendiária do CT (tipo AN-M14)
+// Lata cilíndrica cinza com faixa roxa e letreiro, tampa rebaixada e a mesma espoleta de alavanca.
+export function incendiary(c: BuildCtx) {
+  const { g } = c;
+  TY(g, 31, -58, 48, 0, FIN.anodGray, 22);
+  TY(g, 31.4, 14, 30, 0, 0x6c3f86, 22); // faixa roxa (incendiária)
+  TY(g, 31.4, -50, -44, 0, FIN.anod, 22);
+  TY(g, 29, 48, 54, 0, FIN.anod, 22, 0, 31);
+  B(g, 2, -24, 6, -14, 14, 0xd8d2c0, -31, 0.2); // letreiro (lado oposto à alavanca)
+  fuze(g, 54, 31);
+  c.muzzle.position.set(0, 0, -0.05);
+}
+
 // ------------------------------------------------------------------ granada chamariz (decoy)
 export function decoy(c: BuildCtx) {
   const { g } = c;

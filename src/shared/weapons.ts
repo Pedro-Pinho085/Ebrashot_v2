@@ -240,6 +240,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     sound: { pitch: 0.8, len: 0.4, gain: 0.95, boom: 0.8 },
   }),
   xm1014: gun('xm1014', 'XM1014', 'shotgun', {
+    killReward: 600, // exceção das escopetas
     price: 2000, damage: 20, armorPen: 0.8, rangeMod: 0.7, range: 60, fireInterval: 0.35, mag: 7, reserve: 32, reloadTime: 3.4,
     speed: 215 * U, pellets: 6, pelletSpread: 0.065, pattern: [[0, 0], [2, 0], [3.6, 0.3], [5, -0.3], [6.2, 0.2]], recoilRecover: 6, kick: 1.5,
     sound: { pitch: 0.85, len: 0.35, gain: 0.9, boom: 0.7 },

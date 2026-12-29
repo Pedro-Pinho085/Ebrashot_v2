@@ -18,7 +18,8 @@ import type { Team } from '../shared/constants';
 import type { SquadState, SquadTeam } from '../shared/protocol';
 import { SHOP, type WeaponId, WEAPONS } from '../shared/weapons';
 import { MAP_LIST, type MapId } from '../shared/maps';
-import { MODES, MODE_LIST, type ModeId } from '../shared/modes';
+import { MODES, MODE_GROUPS, MODE_LIST, type ModeId } from '../shared/modes';
+import { hideVeto, localVeto, showVeto } from './vetoUi';
 
 const modeName = (id: ModeId) => MODES[id]?.name ?? id;
 const mapName = (id: MapId) => MAP_LIST.find((m) => m.id === id)?.name ?? id;
@@ -169,7 +170,7 @@ function fmtVal(inp: Element, v: unknown) {
 }
 const check = (k: string) => `<input data-k="${k}" type="checkbox" class="tgl">`;
 const DIFF = '<option value="0">Fácil</option><option value="1">Normal</option><option value="2">Difícil</option><option value="3">Expert</option>';
-const ROUNDS = '<option value="8">8 (rápida)</option><option value="16">16</option><option value="24">24 (MR12)</option>';
+const ROUNDS = '<option value="8">8 (rápida)</option><option value="16">16</option><option value="24">24 (MR12)</option><option value="30">30 (MR15, clássico)</option>';
 const SQ_BOTS = '<option value="0">0 (Sem bots · só humanos)</option><option value="1">1 por time</option><option value="2">2 por time</option><option value="3">3 por time</option><option value="4">4 por time</option><option value="5">5 por time (5v5)</option>';
 
 menu.innerHTML = `
@@ -249,7 +250,7 @@ menu.innerHTML = `
   <div class="play">
     <div class="pick">
       <div class="pick-h">Modo de jogo</div>
-      <div class="modes">${MODE_LIST.map((id) => `<button type="button" class="mode-chip" data-mode="${id}"><b>${MODES[id].name}</b><small>${MODES[id].desc}</small></button>`).join('')}</div>
+      ${MODE_GROUPS.map((g) => `<div class="mode-group">${g.name}</div><div class="modes">${MODE_LIST.filter((id) => MODES[id].group === g.id).map((id) => `<button type="button" class="mode-chip" data-mode="${id}"><b>${MODES[id].name}</b><small>${MODES[id].desc}</small></button>`).join('')}</div>`).join('')}
       <div class="pick-h">Mapa</div>
       <div class="maps">${MAP_LIST.map((m) => `<button type="button" class="map-tile" data-map="${m.id}"><div class="map-art" style="background:linear-gradient(135deg, ${m.colors[0]} 0%, ${m.colors[0]} 45%, ${m.colors[1]} 100%)"><i></i><i></i><i></i><i></i></div><div class="mt-name"><b>${m.name}</b><small>${m.tag}</small></div><span class="mt-desc">${m.desc}</span><span class="mt-check">✔</span></button>`).join('')}</div>
     </div>
@@ -357,7 +358,7 @@ menu.innerHTML = `
             <small class="muted" id="sq-cfg-role"></small>
           </div>
           <div class="sq-cfg">
-            ${row('Modo de jogo', `<select id="sq-mode">${MODE_LIST.map((id) => `<option value="${id}">${MODES[id].name}</option>`).join('')}</select>`)}
+            ${row('Modo de jogo', `<select id="sq-mode">${MODE_GROUPS.map((g) => `<optgroup label="${g.name}">${MODE_LIST.filter((id) => MODES[id].group === g.id).map((id) => `<option value="${id}">${MODES[id].name}</option>`).join('')}</optgroup>`).join('')}</select>`)}
             ${row('Mapa', `<select id="sq-map">${MAP_LIST.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')}</select>`)}
             <div id="sq-bots-row">${row('Bots por time', `<select id="sq-bots">${SQ_BOTS}</select>`)}</div>
             ${row('Dificuldade dos bots', `<select id="sq-diff">${DIFF}</select>`)}
@@ -901,8 +902,15 @@ async function startOffline() {
   launching = true;
   try {
     const [, { LocalConnection }] = await loadGameChunks();
+    // Premier: escolha e banimento contra o capitão bot antes de entrar
+    let map = settings.mapId, team: Team | undefined;
+    if (MODES[settings.mode].veto) {
+      const r = await localVeto(Math.random() < 0.5 ? 'T' : 'CT');
+      if (!r) return;
+      map = r.map; team = r.team;
+    }
     const conn = new LocalConnection(settings.name || 'Jogador', {
-      bots: settings.botsPerTeam, difficulty: settings.difficulty, mode: settings.mode, map: settings.mapId,
+      bots: settings.botsPerTeam, difficulty: settings.difficulty, mode: settings.mode, map, team,
       maxRounds: settings.mode === 'competitive' ? settings.maxRounds : undefined,
     });
     await launch(conn);
@@ -1063,6 +1071,14 @@ function attachSquadSession(session: SquadSession) {
 function renderSquad(s: SquadState) {
   const isHost = s.you === s.hostId;
   const me = s.members.find((m) => m.id === s.you);
+  if (s.veto) {
+    const myTeam = me && me.team !== 'auto' ? me.team : null;
+    showVeto(s.veto, {
+      myTeam, canAct: !!myTeam && s.veto.cap[myTeam] === s.you,
+      onBan: (map) => { audio.ui('click'); squad?.vetoBan(map); },
+      onSide: (side) => { audio.ui('click'); squad?.vetoSide(side); },
+    });
+  } else hideVeto();
 
   document.getElementById('sq-title')!.textContent = s.name;
   document.getElementById('sq-code-val')!.textContent = s.code;
