@@ -32,7 +32,7 @@ O servidor sobe em `http://localhost:3000` (a porta muda com `PORT=8080 npm star
 Outros scripts:
 
 - `npm run sim -- 8 2 wingman vila` simula sem render uma partida só com bots (rounds, dificuldade, modo, mapa) e imprime placar, plantios, desarmes e kills.
-- `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar.
+- `npm run sim -- all` roda todos os modos em todos os mapas (partidas curtas) e aponta o que falhar. A simulação é determinística (semente fixa por modo e mapa): o mesmo código dá sempre o mesmo resultado, local e no CI. `SIM_SEED=7 npm run sim -- all` testa outras partidas e `SIM_SEED=random` volta ao aleatório.
 - `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
 - `npm run lookdev` gera `dist-lookdev/preview.html`, uma prévia 3D única (abre em qualquer navegador) que compara o visual antigo com o estilizado nos 6 mapas, nos personagens e nas armas.
 - `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder, squad com modo e mapa escolhidos, bloqueio de speedhack, ping medido pelo servidor, compressão e reconexão na mesma vaga.
