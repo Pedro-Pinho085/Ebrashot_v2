@@ -203,7 +203,7 @@ export class Hud {
   }
   private calloutEl: HTMLElement | null = null;
 
-  drawRadar(me: V3, yaw: number, myTeam: Team | null, players: { p: PlayerNet; pos: V3; yaw: number }[], bomb: Snapshot['bomb'], youId: number) {
+  drawRadar(me: V3, yaw: number, myTeam: Team | null, players: { p: PlayerNet; pos: V3; yaw: number }[], bomb: Snapshot['bomb'], youId: number, zone?: Snapshot['zone']) {
     const c = this.radarCtx;
     const W = this.radar.width;
     const zoom = W / 190 / 1.0;
@@ -223,7 +223,22 @@ export class Hud {
     c.drawImage(this.radarMap, -(me.x - this.map.bounds.x0) * s, -(me.z - this.map.bounds.z0) * s);
     const tx = (p: V3) => [(p.x - me.x) * s, (p.z - me.z) * s] as const;
     c.font = 'bold 22px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    for (const k of ['A', 'B'] as const) {
+    if (zone) {
+      // Último de Pé: escurece fora da zona, círculo atual (azul) e próximo (branco tracejado)
+      const [zx, zy] = tx({ x: zone.x, y: 0, z: zone.z });
+      c.save();
+      c.beginPath(); c.rect(-4000, -4000, 8000, 8000); c.arc(zx, zy, zone.r * s, 0, Math.PI * 2, true);
+      c.fillStyle = 'rgba(60,120,255,0.28)'; c.fill('evenodd');
+      c.lineWidth = 3 / zoom; c.strokeStyle = '#5aa0ff';
+      c.beginPath(); c.arc(zx, zy, zone.r * s, 0, Math.PI * 2); c.stroke();
+      if (zone.tr < zone.r - 0.5) {
+        const [nx, ny] = tx({ x: zone.tx, y: 0, z: zone.tz });
+        c.setLineDash([8, 6]); c.strokeStyle = '#ffffff';
+        c.beginPath(); c.arc(nx, ny, Math.max(1, zone.tr * s), 0, Math.PI * 2); c.stroke();
+      }
+      c.restore();
+    }
+    for (const k of (zone ? [] : ['A', 'B']) as ('A' | 'B')[]) {
       const [x, y] = tx(this.map.siteCenters[k]);
       c.save(); c.translate(x, y); c.rotate(-yaw); c.fillStyle = 'rgba(255,90,70,0.95)'; c.fillText(k, 0, 0); c.restore();
     }
@@ -331,6 +346,15 @@ export class Hud {
   damage() { this.dmgT = 0.6; }
   hit(head: boolean, kill: boolean) { this.hitT = 0.25; this.hitEl.classList.add('on'); if (head) this.hitEl.classList.add('hs'); if (kill) this.hitEl.classList.add('kill'); }
   banner(text: string, cls = '', t = 3) { this.bannerEl.innerHTML = text; this.bannerEl.className = 'banner on ' + cls; this.bannerT = t; }
+  /** Último de Pé: faixa com vivos, estado da zona e aviso de fora da zona. */
+  zoneInfo(text: string, danger: boolean) {
+    if (!this.zoneEl) { this.zoneEl = el('div', 'zone-info'); this.root.appendChild(this.zoneEl); }
+    if (this.zoneEl.innerHTML !== text) this.zoneEl.innerHTML = text;
+    this.zoneEl.classList.toggle('danger', danger);
+    this.zoneEl.style.display = text ? '' : 'none';
+  }
+  private zoneEl: HTMLElement | null = null;
+
   toast(text: string) { this.toastEl.textContent = text; this.toastEl.classList.add('on'); this.toastT = 2.2; }
   moneyDelta(amount: number, why: string) {
     const d = $('.mo-delta', this.root);

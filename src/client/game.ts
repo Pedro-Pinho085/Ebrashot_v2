@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ROYALE_GRACE } from '../shared/royale';
 import { COURSE, WAVES, courseStage, fmtTime, waveOf } from '../shared/coop';
 import { DT, type Team, TICK_RATE } from '../shared/constants';
 import { type MapData, inRect } from '../shared/map';
@@ -642,6 +643,15 @@ export class Game {
         o = buildWeaponCached(it.w).root;
         if (it.w === 'c4') o.scale.setScalar(1.3);
         o.rotation.set(0, it.yw, Math.PI / 2);
+        if (this.mode.royale) {
+          // Último de Pé: feixe de luz em cima do item (cor pela classe) para achar no chão
+          const g = new THREE.Group(); g.add(o);
+          const slot = WEAPONS[it.w].slot;
+          const col = slot === 3 ? 0x7bd88f : slot === 1 ? 0xb0b8c0 : ['awp', 'negev', 'ak47', 'm4a1', 'm4a1s', 'aug', 'sg553'].includes(it.w) ? 0xffb340 : 0x5aa0ff;
+          const beam = new THREE.Mesh(this.beamGeo ??= new THREE.CylinderGeometry(0.025, 0.06, 1.6, 6, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, depthWrite: false }));
+          beam.position.y = 0.8; g.add(beam);
+          o = g;
+        }
         this.scene.add(o); this.items.set(it.id, o);
       }
       o.position.set(it.x, it.y + 0.04, it.z);
@@ -886,6 +896,7 @@ export class Game {
       case 'plantStart': case 'defuseStart': this.audio.plantBeep(this.posOf(e.id)); break;
       case 'roundStart': {
         if (this.mode.coop) { const w = waveOf(e.round); this.hud.banner(`ONDA ${e.round}/${WAVES.length}<small>${w.name}</small>`, 'T', 3); }
+        else if (this.mode.royale) this.hud.banner(`ÚLTIMO DE PÉ<small>Trégua de ${ROYALE_GRACE} s: pegue uma arma</small>`, '', 4);
         else if (this.mode.course) { const st = courseStage(e.round); this.hud.banner(`ETAPA ${e.round}/${COURSE.length}: ${WEAPONS[st.w].name.toUpperCase()}<small>${st.tip}</small>`, '', 5); }
         else this.hud.banner(this.mode.respawn ? this.mode.name.toUpperCase() : `ROUND ${e.round}`, '', 2.5);
         this.audio.jingle('start');
@@ -1338,7 +1349,8 @@ export class Game {
     if (snap && st) {
       const plist = snap.players.map((p) => { const r = this.interp(p.id); return { p, pos: r?.pos ?? { x: p.x, y: p.y, z: p.z }, yaw: r?.yaw ?? p.yw }; });
       const cpos = alive ? st.pos : { x: this.camera.position.x, y: 0, z: this.camera.position.z };
-      this.hud.drawRadar(cpos, alive ? this.input.yaw : this.camera.rotation.y, this.mode.ffa ? null : this.team, plist, snap.bomb, snap.you);
+      this.hud.drawRadar(cpos, alive ? this.input.yaw : this.camera.rotation.y, this.mode.ffa ? null : this.team, plist, snap.bomb, snap.you, snap.zone);
+      if (this.mode.royale) this.updateZone(snap, cpos, alive);
     }
     const showClick = !this.mobile && !document.pointerLockElement && !this.hud.buyOpen && !this.pauseEl;
     this.clickEl.classList.toggle('on', showClick);
@@ -1386,6 +1398,33 @@ export class Game {
     this.audio.snowPuff(p);
   }
 
+  private zoneWall: THREE.Mesh | null = null;
+  private beamGeo: THREE.CylinderGeometry | null = null;
+  private zoneNext: THREE.Mesh | null = null;
+  /** Último de Pé: parede translúcida da zona, anel do próximo círculo e faixa de informação. */
+  private updateZone(snap: Snapshot, me: { x: number; z: number }, alive: boolean) {
+    const z = snap.zone;
+    if (!z) { this.hud.zoneInfo('', false); if (this.zoneWall) this.zoneWall.visible = false; return; }
+    if (!this.zoneWall) {
+      const g = new THREE.CylinderGeometry(1, 1, 40, 96, 1, true);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x3d7dff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+      this.zoneWall = new THREE.Mesh(g, mat); this.zoneWall.renderOrder = 5; this.scene.add(this.zoneWall);
+      const rg = new THREE.RingGeometry(0.985, 1, 128); rg.rotateX(-Math.PI / 2);
+      this.zoneNext = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+      this.scene.add(this.zoneNext);
+    }
+    this.zoneWall.visible = true;
+    this.zoneWall.position.set(z.x, 12, z.z); this.zoneWall.scale.set(Math.max(0.3, z.r), 1, Math.max(0.3, z.r));
+    const nx = this.zoneNext!;
+    nx.visible = z.tr < z.r - 0.5; nx.position.set(z.tx, (this.predicted?.pos.y ?? 0) + 0.06, z.tz); nx.scale.setScalar(Math.max(0.3, z.tr));
+    const vivos = snap.players.filter((p) => p.a).length;
+    const out = alive && Math.hypot(me.x - z.x, me.z - z.z) > z.r;
+    const sec = Math.ceil(z.left);
+    const state = z.st >= 5 ? 'Zona final' : z.sh ? `Zona fechando · ${sec} s` : `Zona fecha em ${sec} s`;
+    const grace = snap.round.phase === 'live' && (this.mode.roundTime - snap.round.left) < ROYALE_GRACE ? ` · trégua ${Math.ceil(ROYALE_GRACE - (this.mode.roundTime - snap.round.left))} s` : '';
+    this.hud.zoneInfo(`<b>${vivos}</b> vivos · ${state}${grace}${out ? `<br><span>FORA DA ZONA · −${z.dps}/s</span>` : ''}`, out);
+  }
+
   /** Paga os pontos de skin ao fim da partida. */
   private payout(win: string, stat?: MatchStat, rounds = 1) {
     const kills = stat?.kw;
@@ -1397,9 +1436,9 @@ export class Game {
     let podium = 0;
     if (this.mode.ffa || this.mode.id === 'armsrace') {
       const rank = snap.players.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d).findIndex((p) => p.id === me.id);
-      podium = me.k > 0 ? rank + 1 : 0; // sem abates não há pódio (evita ganhar parado)
+      podium = me.k > 0 || this.mode.royale ? rank + 1 : 0; // sem abates não há pódio (evita ganhar parado); no Último de Pé vale a colocação
     }
-    const won = this.mode.respawn && (this.mode.ffa || this.mode.id === 'armsrace') ? podium === 1 : win === this.team;
+    const won = (this.mode.respawn || this.mode.royale) && (this.mode.ffa || this.mode.id === 'armsrace') ? podium === 1 : win === this.team;
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
     if (account()) {
       // contra bots com conta: credita na conta (o servidor limita por dia, já que não tem como conferir)

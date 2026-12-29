@@ -139,12 +139,12 @@ class Room {
     }
     if (!parts.length) return;
     let podium: Map<string, number> | undefined;
-    if (m.mode.respawn && ev.stats) {
+    if ((m.mode.respawn || m.mode.royale) && ev.stats) {
       const order = ev.stats.slice().sort((a, b) => b.pts - a.pts || b.k - a.k || a.d - b.d);
       podium = new Map();
       for (const pt of parts) {
         const i = order.findIndex((x) => x.id === pt.stat?.id);
-        podium.set(pt.account.key, i >= 0 && order[i].k > 0 ? i + 1 : 0); // sem abates não há pódio
+        podium.set(pt.account.key, i >= 0 && (order[i].k > 0 || m.mode.royale) ? i + 1 : 0); // sem abates não há pódio (no Último de Pé vale a colocação)
       }
     }
     const res = recordMatch(this.cfg.mode, this.cfg.map, ev.win, parts, ev.hist?.length ?? 1, podium);

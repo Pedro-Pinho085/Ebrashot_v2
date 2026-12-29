@@ -193,7 +193,7 @@ export class BotBrain {
       const goal = this.chooseGoal(m, me, now);
       const res = this.followGoal(m, me, goal);
       moveDir = res.dir;
-      if (m.mode.respawn && (res.arrived || (goal.kind === 'none' && m.phase === 'live'))) {
+      if ((m.mode.respawn || m.mode.royale) && (res.arrived || (goal.kind === 'none' && m.phase === 'live'))) {
         // chegou ao ponto de patrulha/caça: escolhe outro
         this.roamNode = -1;
         if (goal.kind === 'pos') { this.lastSeenPos = null; this.heardPos = null; }
@@ -322,6 +322,34 @@ export class BotBrain {
     const map = m.map;
     if (m.phase !== 'live' && m.phase !== 'post') return { kind: 'none' };
     if (m.roundElapsed < this.startDelay) return { kind: 'none' };
+    if (m.mode.royale && m.zone) {
+      const z = m.zone;
+      const zr = Math.min(z.r, z.stage < 5 ? Math.max(z.tr, z.r * 0.8) : z.r);
+      const dz = Math.hypot(me.pos.x - z.x, me.pos.z - z.z);
+      // fora (ou quase fora) da zona: corre para o centro do próximo círculo
+      if (dz > zr - 2) { const pos = { x: z.tx + this.ox * 2, y: me.pos.y, z: z.tz + this.oz * 2 }; return { kind: 'pos', pos, node: m.nav.nearest(pos) }; }
+      const grace = m.roundElapsed < 25;
+      const fighting = !grace && this.lastSeenPos && now - this.lastSeenTime < 3;
+      if (!fighting) {
+        // sem arma de fogo (ou sem fuzil): procura a arma mais perto dentro da zona
+        const want = (w: string) => { const d = WEAPONS[w as WeaponId]; return d.slot === 0 ? !me.inv.primary : d.slot === 1 ? !me.inv.secondary && !me.inv.primary : false; };
+        let best: V3 | null = null, bd = 28;
+        for (const it of m.items) {
+          if (it.w === 'c4' || !want(it.w)) continue;
+          const d = Math.hypot(it.pos.x - me.pos.x, it.pos.z - me.pos.z);
+          if (d < bd && Math.hypot(it.pos.x - z.x, it.pos.z - z.z) < zr) { bd = d; best = it.pos; }
+        }
+        if (best) return { kind: 'pos', pos: best, node: m.nav.nearest(best) };
+      }
+      const hunt = grace ? null : this.lastSeenPos && now - this.lastSeenTime < 5 ? this.lastSeenPos : this.heardPos && now - this.heardTime < 4 ? this.heardPos : null;
+      if (hunt) return { kind: 'pos', pos: hunt, node: m.nav.nearest(hunt) };
+      const nodes = m.map.nav.nodes;
+      if (this.roamNode < 0 || this.roamNode >= nodes.length || Math.hypot(nodes[this.roamNode].x - z.x, nodes[this.roamNode].z - z.z) > zr) {
+        const inside = nodes.map((n, i) => ({ n, i })).filter(({ n }) => Math.hypot(n.x - z.x, n.z - z.z) < zr * 0.9);
+        this.roamNode = inside.length ? inside[Math.floor(Math.random() * inside.length)].i : m.nav.nearest({ x: z.tx, y: me.pos.y, z: z.tz });
+      }
+      return { kind: 'node', node: this.roamNode };
+    }
     if ((m.mode.coop && me.team === 'T') || (m.mode.course && me.team === 'CT')) {
       // ondas do cooperativo (e o bot que testa o curso): vão atrás do inimigo vivo mais perto
       let best: ServerPlayer | null = null, bd = Infinity;

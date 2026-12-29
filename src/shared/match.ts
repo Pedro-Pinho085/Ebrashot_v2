@@ -11,6 +11,7 @@ import { type MapId, buildMap, ensureNav } from './maps';
 import { ARMS_RACE, ARMS_RACE_KILLS, DEMOLITION, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
 import { graffitiById, musicById, sanitizeSpec } from './items';
 import { COURSE, courseStage, waveDiff, waveOf, waveSize } from './coop';
+import { LOOT_PER_PLAYER, ROYALE_GRACE, ROYALE_PLAYERS, ZONE_STAGES, type ZoneState, rollLoot, zoneNow } from './royale';
 import { RADIO, calloutAt } from './callouts';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
@@ -196,6 +197,10 @@ export class Match {
   private overT = 0;
   /** Curso de armas: tempo somado das etapas */
   courseT = 0;
+  /** Último de Pé: zona e ordem de queda */
+  zone: ZoneState | null = null;
+  private fallen = 0;
+  private zoneAcc = new Map<number, number>();
   /** arma bônus do Mata-mata e até quando vale */
   dmBonus: WeaponId | null = null;
   private dmBonusUntil = 0;
@@ -271,6 +276,7 @@ export class Match {
   /** O jogador p é inimigo do dono de uma granada/fogo? */
   private hostileTo(p: ServerPlayer, ownerId: number, ownerTeam: Team) { return this.mode.ffa ? p.id !== ownerId : p.team !== ownerTeam; }
   private teamTarget(t: Team) {
+    if (this.mode.royale) { const h = this.humans().length; const total = Math.max(ROYALE_PLAYERS, h); return t === 'T' ? Math.ceil(total / 2) : Math.floor(total / 2); }
     if (t === 'T' && this.mode.coop) return waveSize(Math.max(1, this.round), this.humans().length);
     if (t === 'T' && this.mode.course) return courseStage(Math.max(1, this.round)).targets;
     if (t === 'CT' && (this.mode.coop || this.mode.course)) return Math.max(this.mode.ctSize ?? 1, this.humans().length);
@@ -340,7 +346,7 @@ export class Match {
       p.inv.melee = 'knife'; p.heavy = false; p.exo = false;
     }
     p.charges = 0;
-    if (!p.inv.secondary && !this.mode.loadout && !this.mode.demolition) {
+    if (!p.inv.secondary && !this.mode.loadout && !this.mode.demolition && !this.mode.royale) {
       const id: WeaponId = p.team === 'T' ? 'glock' : 'usp';
       p.inv.secondary = { id, mag: WEAPONS[id].mag, res: WEAPONS[id].reserve };
     }
@@ -363,7 +369,7 @@ export class Match {
       const pick = cand[Math.floor(Math.random() * cand.length)] ?? nodes[0];
       return { pos: { ...pick }, yaw: toward(pick, o) };
     }
-    if ((this.mode.respawn || (this.mode.coop && p.team === 'T')) && nodes.length && (!this.mode.practice || p.isBot)) {
+    if ((this.mode.respawn || this.mode.royale || (this.mode.coop && p.team === 'T')) && nodes.length && (!this.mode.practice || p.isBot)) {
       const enemies = [...this.players.values()].filter((o) => o.alive && this.isEnemy(p, o));
       let best = nodes[0], bestScore = -Infinity;
       for (let i = 0; i < 14; i++) {
@@ -458,6 +464,7 @@ export class Match {
       p.inv.nades = emptyNades(); p.inv.c4 = false; p.inv.zeus = 0;
     }
     if (m.freeArmor) { p.armor = 100; p.helmet = true; }
+    if (m.royale) { p.armor = 100; p.helmet = false; }
     if (m.freeKit && p.team === 'CT') p.kit = true;
     for (const s of [p.inv.primary, p.inv.secondary]) if (s) { s.res = Math.max(s.res, WEAPONS[s.id].reserve); }
   }
@@ -846,6 +853,7 @@ export class Match {
         this.broadcast({ e: 'msg', text: `ETAPA ${this.round}/${COURSE.length}: ${WEAPONS[st.w].name}. ${st.tip}` });
       }
     }
+    if (this.mode.royale) this.setupRoyale();
     this.roundDmg.clear(); this.firstKillDone = false; this.objectiveBy = 0;
     this.world.off.clear(); // portas fechadas e vidros novos a cada round
     let ctKits = 0;
@@ -956,6 +964,66 @@ export class Match {
     }));
   }
 
+  /** Último de Pé: zona inicial cobrindo o mapa e itens espalhados pelos nós de navegação. */
+  private setupRoyale() {
+    this.balanceBots();
+    const b = this.map.bounds;
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, r = Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2 + 2;
+    this.zone = { x: cx, z: cz, r, fx: cx, fz: cz, fr: r, tx: cx, tz: cz, tr: r, stage: 0, t: 0 };
+    this.nextZone();
+    this.fallen = 0; this.zoneAcc.clear();
+    const nodes = this.map.nav.nodes;
+    const n = Math.round(this.players.size * LOOT_PER_PLAYER);
+    const used: V3[] = [];
+    for (let i = 0, tries = 0; i < n && tries < n * 20; tries++) {
+      const nd = nodes[Math.floor(Math.random() * nodes.length)];
+      if (used.some((u) => Math.hypot(u.x - nd.x, u.z - nd.z) < 3)) continue;
+      used.push(nd); i++;
+      const w = rollLoot(Math.random), def = WEAPONS[w];
+      const y = this.world.groundHeight(nd.x, nd.z, nd.y + 1) + 0.04;
+      this.items.push({ id: this.nextEnt++, w, mag: def.mag, res: def.reserve, pos: { x: nd.x, y, z: nd.z }, yaw: Math.random() * Math.PI * 2, noPick: 0, noPickUntil: 0 });
+    }
+  }
+
+  /** Sorteia o próximo círculo dentro do atual, centrado num ponto andável. */
+  private nextZone() {
+    const z = this.zone!;
+    const st = ZONE_STAGES[z.stage];
+    if (!st) return;
+    z.fx = z.tx; z.fz = z.tz; z.fr = z.tr;
+    const nr = z.fr * st.frac;
+    const nodes = this.map.nav.nodes.filter((n) => Math.hypot(n.x - z.fx, n.z - z.fz) <= Math.max(0.5, (z.fr - nr) * 0.85));
+    const c = nodes.length ? nodes[Math.floor(Math.random() * nodes.length)] : { x: z.fx, z: z.fz };
+    z.tx = c.x; z.tz = c.z; z.tr = nr; z.t = 0;
+  }
+
+  private stepZone() {
+    const z = this.zone;
+    if (!z) return;
+    z.t += DT;
+    const st = ZONE_STAGES[z.stage];
+    if (st && z.t >= st.wait + st.shrink) {
+      z.stage++;
+      if (z.stage < ZONE_STAGES.length) { this.nextZone(); this.broadcast({ e: 'msg', text: `A zona vai fechar de novo em ${ZONE_STAGES[z.stage].wait} s` }); }
+    }
+    if (st && Math.abs(z.t - st.wait) < DT / 2) this.broadcast({ e: 'msg', text: 'A ZONA ESTÁ FECHANDO' });
+    if (Math.abs(this.roundElapsed - ROYALE_GRACE) < DT / 2) this.broadcast({ e: 'msg', text: 'FIM DA TRÉGUA: agora vale tudo' });
+    const now = zoneNow(z);
+    z.x = now.x; z.z = now.z; z.r = now.r;
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      if (Math.hypot(p.pos.x - now.x, p.pos.z - now.z) <= now.r) { this.zoneAcc.delete(p.id); continue; }
+      const acc = (this.zoneAcc.get(p.id) ?? 0) + now.dps * DT;
+      if (acc >= 1) {
+        const dmg = Math.floor(acc);
+        p.hp -= dmg;
+        this.toPlayer(p, { e: 'hit', att: 0, vic: p.id, dmg, hg: 0, p: { ...p.pos }, armor: false });
+        if (p.hp <= 0) { p.hp = 0; this.kill(p, null, 'world', false, false); }
+        this.zoneAcc.set(p.id, acc - dmg);
+      } else this.zoneAcc.set(p.id, acc);
+    }
+  }
+
   private afterPost() {
     if (this.mode.coop || this.mode.course) {
       const last = this.roundLog[this.roundLog.length - 1];
@@ -1031,7 +1099,7 @@ export class Match {
 
   private resetMatch() {
     this.score = { T: 0, CT: 0 }; this.lossStreak = { T: 0, CT: 0 }; this.round = 0; this.otBase = 0;
-    this.dmBonus = null; this.dmBonusUntil = 0; this.dmBonusNext = DM_BONUS_EVERY; this.roundLog = []; this.courseT = 0;
+    this.dmBonus = null; this.dmBonusUntil = 0; this.dmBonusNext = DM_BONUS_EVERY; this.roundLog = []; this.courseT = 0; this.zone = null;
     this.timeouts = { T: 3, CT: 3 }; this.timeoutNext = null; this.vote = null;
     for (const p of this.players.values()) {
       p.money = this.mode.startMoney; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; p.level = 0; p.lvlKills = 0; p.pts = 0; p.respawnAt = 0;
@@ -1198,6 +1266,17 @@ export class Match {
   }
 
   private checkRound() {
+    if (this.mode.royale) {
+      this.stepZone();
+      const alive = [...this.players.values()].filter((p) => p.alive);
+      this.phaseLeft -= DT;
+      if (alive.length <= 1 || this.phaseLeft <= 0) {
+        const win = alive.length === 1 ? alive[0] : undefined;
+        if (win) win.pts = this.players.size;
+        this.endTimedMatch(win);
+      }
+      return;
+    }
     if (this.mode.respawn) {
       this.phaseLeft -= DT;
       if (this.phaseLeft <= 0) this.endTimedMatch();
@@ -1482,6 +1561,7 @@ export class Match {
   }
 
   damage(v: ServerPlayer, att: ServerPlayer | null, amount: number, armorPen: number, hg: number, w: WeaponId | 'bomb' | 'world', wallbang: boolean, pos: V3, _scale = 1) {
+    if (this.mode.royale && att && att !== v && this.roundElapsed < ROYALE_GRACE) return; // trégua do começo
     if (!v.alive || this.phase === 'over') return;
     if (this.time < v.protectUntil) return; // proteção ao renascer
     let hp = amount;
@@ -1533,6 +1613,7 @@ export class Match {
       if (!this.mode.practice) { v.inv.primary = null; v.inv.secondary = null; v.inv.nades = emptyNades(); v.inv.zeus = 0; }
       v.respawnAt = this.time + this.mode.respawnDelay;
     } else this.dropAll(v);
+    if (this.mode.royale) v.pts = ++this.fallen; // colocação: quem cai depois fica na frente
     let arWin = false;
     const flags: { as?: number; fa?: number; ns?: boolean; sm?: boolean; bl?: boolean } = {};
     if (k && k !== v) {
@@ -1644,7 +1725,14 @@ export class Match {
       const d = Math.hypot(it.pos.x - p.pos.x, it.pos.z - p.pos.z);
       if (d > (usePressed ? 1.8 : 1.0) || Math.abs(it.pos.y - p.pos.y) > 1.6) continue;
       if (it.noPick === p.id && this.time < it.noPickUntil) continue;
-      if (it.w === 'c4') {
+      const def0 = WEAPONS[it.w];
+      if (it.w !== 'c4' && def0.slot === 3) {
+        // granada/equipamento no chão (Último de Pé)
+        const g = it.w as GrenadeId;
+        const classic = CLASSIC_GRENADES.reduce((s2, k) => s2 + p.inv.nades[k], 0);
+        if (p.inv.nades[g] >= MAX_GRENADES[g] || (isClassicNade(g) && classic >= MAX_GRENADES_TOTAL)) continue;
+        p.inv.nades[g]++;
+      } else if (it.w === 'c4') {
         if (p.team !== 'T') continue;
         p.inv.c4 = true; this.bomb.st = 'carried'; this.bomb.carrier = p.id; this.bomb.itemId = 0;
       } else {
@@ -1979,7 +2067,13 @@ export class Match {
         maxRounds: this.maxRounds, mode: this.mode.id, map: this.map.id as MapId,
       },
       ev,
+      ...(this.zone ? { zone: this.zoneNet() } : {}),
     };
+  }
+
+  private zoneNet() {
+    const z = this.zone!, n = zoneNow(z);
+    return { x: r2(n.x), z: r2(n.z), r: r2(n.r), tx: r2(z.tx), tz: r2(z.tz), tr: r2(z.tr), left: r2(n.left), dps: n.dps, sh: n.shrinking, st: z.stage };
   }
 }
 

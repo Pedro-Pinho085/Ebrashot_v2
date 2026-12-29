@@ -133,7 +133,11 @@ export type GameEvent =
   | { e: 'hostage'; a: 'start' | 'pick' | 'drop' | 'rescue'; id: number; h: number }
   | { e: 'glass'; i: number; p: V3 };
 
+export interface ZoneNet { x: number; z: number; r: number; tx: number; tz: number; tr: number; left: number; dps: number; sh: boolean; st: number }
+
 export interface Snapshot {
+  /** Último de Pé: zona atual e próxima */
+  zone?: ZoneNet;
   tick: number;
   ack: number;
   you: number;
