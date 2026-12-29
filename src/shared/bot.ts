@@ -322,6 +322,19 @@ export class BotBrain {
     const map = m.map;
     if (m.phase !== 'live' && m.phase !== 'post') return { kind: 'none' };
     if (m.roundElapsed < this.startDelay) return { kind: 'none' };
+    if ((m.mode.coop && me.team === 'T') || (m.mode.course && me.team === 'CT')) {
+      // ondas do cooperativo (e o bot que testa o curso): vão atrás do inimigo vivo mais perto
+      let best: ServerPlayer | null = null, bd = Infinity;
+      for (const o of m.players.values()) {
+        if (!o.alive || o.team === me.team) continue;
+        const d = Math.hypot(o.pos.x - me.pos.x, o.pos.z - me.pos.z);
+        if (d < bd) { bd = d; best = o; }
+      }
+      if (best) {
+        const pos = { x: best.pos.x + this.ox * 3, y: best.pos.y, z: best.pos.z + this.oz * 3 };
+        return { kind: 'pos', pos, node: m.nav.nearest(pos) };
+      }
+    }
     if (m.mode.respawn || (!m.mode.bomb && !m.mode.hostage)) {
       // mata-mata / rounds sem objetivo / corrida armamentista: caça o último inimigo visto/ouvido ou patrulha o mapa
       const hunt = this.lastSeenPos && now - this.lastSeenTime < 5 ? this.lastSeenPos : this.heardPos && now - this.heardTime < 4 ? this.heardPos : null;

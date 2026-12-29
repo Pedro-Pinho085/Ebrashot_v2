@@ -265,6 +265,8 @@ export interface Participant { account: Account; team: Team; stat: MatchStat | u
  * rating só nos modos ranqueados e quando há humanos com conta nos dois times (contra bots não vale).
  */
 export function recordMatch(mode: ModeId, map: string, win: Team | 'draw', parts: Participant[], rounds: number, ffaPodium?: Map<string, number>) {
+  // Curso de armas é tutorial: alvos parados não contam estatística, pontos nem XP
+  if (mode === 'course') return new Map<string, { delta: number; pts: number; rating: number; tier: string; ranked: boolean; prog: string[]; level: number }>();
   const ranked = RANKED_MODES.includes(mode) && parts.some((p) => p.team === 'T') && parts.some((p) => p.team === 'CT');
   const avg = (t: Team) => { const l = parts.filter((p) => p.team === t); return l.reduce((s, p) => s + p.account.rating, 0) / Math.max(1, l.length); };
   const rT = avg('T'), rCT = avg('CT');

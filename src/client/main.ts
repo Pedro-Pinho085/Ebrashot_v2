@@ -15,6 +15,7 @@ import {
   COIN_TIERS, EVENT_SHOP, MAX_LEVEL, MEDAL_COLORS, MEDAL_NAMES, WEEKLY_BONUS, XP_PER_LEVEL, coinTier, isoWeek, missionById, seasonName,
 } from '../shared/progress';
 import { buyEventItem, loadProgress } from './progressStore';
+import { fmtTime } from '../shared/coop';
 import { RARITY_COLORS, RARITY_NAMES, SKINS, skinById } from '../shared/skins';
 import {
   COUNTER_MULT, type EquipSlot, GLOVES, GRAFFITI, type Item, type ItemKind, KNIVES, MUSIC, STICKERS, TRADE_UP_N,
@@ -306,7 +307,9 @@ function renderCareer() {
     <div class="cr-coin" style="--cc:${COIN_TIERS[ct].color}"><span class="coin">●</span><div><b>Moeda ${COIN_TIERS[ct].name}</b><small>★ ${p.ev.stars} estrela${p.ev.stars === 1 ? '' : 's'}${next ? ` · ${next.stars - p.ev.stars} para ${next.name}` : ' · nível máximo'}</small></div><span class="cr-fichas">${p.ev.coins} ficha${p.ev.coins === 1 ? '' : 's'}</span></div>
     <div class="cr-missions">${miss}</div>
     <div class="cr-h"><b>Troca de fichas</b></div><div class="cr-shop">${shop}</div><div class="sk-msg cr-msg"></div></div>`;
-  career.innerHTML = `<div class="cr-col"><div class="cr-card">${rank}${ladder}</div>${lvl}</div><div class="cr-col">${ev}</div>`;
+  const cbest = Number(localStorage.getItem('ebrashot.course.best') ?? 0);
+  const course = `<div class="cr-card"><div class="cr-h"><b>Curso de Armas</b><small>${cbest ? `recorde ${fmtTime(cbest)}` : 'sem recorde ainda'}</small></div><p class="sk-note">Tutorial cronometrado com 6 armas contra alvos parados. Está em Jogar → Minimodos.</p></div>`;
+  career.innerHTML = `<div class="cr-col"><div class="cr-card">${rank}${ladder}</div>${lvl}${course}</div><div class="cr-col">${ev}</div>`;
 }
 function swatchFor(d: string) { return swatch({ d }); }
 

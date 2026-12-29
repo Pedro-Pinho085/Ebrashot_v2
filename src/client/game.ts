@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { COURSE, WAVES, courseStage, fmtTime, waveOf } from '../shared/coop';
 import { DT, type Team, TICK_RATE } from '../shared/constants';
 import { type MapData, inRect } from '../shared/map';
 import { buildMap } from '../shared/maps';
@@ -884,7 +885,9 @@ export class Game {
       case 'defused': this.hud.banner('BOMBA DESARMADA', 'CT', 3); break;
       case 'plantStart': case 'defuseStart': this.audio.plantBeep(this.posOf(e.id)); break;
       case 'roundStart': {
-        this.hud.banner(this.mode.respawn ? this.mode.name.toUpperCase() : `ROUND ${e.round}`, '', 2.5);
+        if (this.mode.coop) { const w = waveOf(e.round); this.hud.banner(`ONDA ${e.round}/${WAVES.length}<small>${w.name}</small>`, 'T', 3); }
+        else if (this.mode.course) { const st = courseStage(e.round); this.hud.banner(`ETAPA ${e.round}/${COURSE.length}: ${WEAPONS[st.w].name.toUpperCase()}<small>${st.tip}</small>`, '', 5); }
+        else this.hud.banner(this.mode.respawn ? this.mode.name.toUpperCase() : `ROUND ${e.round}`, '', 2.5);
         this.audio.jingle('start');
         const myTeam = this.snap?.team ?? 'T';
         this.input.yaw = this.conn.offline && this.me ? this.me.st.yaw : this.map.spawnYaw[myTeam]; this.input.pitch = 0;
@@ -899,7 +902,9 @@ export class Game {
       case 'live': this.hud.banner('VAI! VAI! VAI!', 'go', 1.4); break;
       case 'roundEnd': {
         const why: Record<string, string> = { elim: 'Time eliminado', bomb: 'A bomba explodiu', defuse: 'Bomba desarmada', time: 'Tempo esgotado', rescue: 'Refém resgatado' };
-        this.hud.banner(`${e.win === 'T' ? 'TERRORISTAS' : 'CONTRA-TERRORISTAS'} VENCEM<small>${why[e.reason]}</small>`, e.win, 4.5);
+        if (this.mode.coop) this.hud.banner(e.win === 'CT' ? `ONDA CONTIDA<small>${e.reason === 'time' ? 'O time resistiu até o fim' : 'Todos os inimigos abatidos'}</small>` : 'O TIME CAIU', e.win, 4.5);
+        else if (this.mode.course) this.hud.banner(e.win === 'CT' ? 'ETAPA CONCLUÍDA' : 'TEMPO ESGOTADO<small>Curso interrompido</small>', e.win, 3);
+        else this.hud.banner(`${e.win === 'T' ? 'TERRORISTAS' : 'CONTRA-TERRORISTAS'} VENCEM<small>${why[e.reason]}</small>`, e.win, 4.5);
         this.audio.jingle(e.win === this.team ? 'win' : 'lose');
         break;
       }
@@ -909,9 +914,11 @@ export class Game {
         if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
         else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
         if (e.stats) {
-          const title = this.mode.ffa ? (e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`)
-            : e.win === 'draw' ? 'Empate' : `${e.win === 'T' ? 'Terroristas' : 'Contra-Terroristas'} vencem · ${this.snap?.round.sT ?? 0}–${this.snap?.round.sCT ?? 0}`;
           const stats = e.stats, hist = e.hist ?? [];
+          const title = this.mode.ffa ? (e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`)
+            : this.mode.coop ? (e.win === 'CT' ? `Todas as ${WAVES.length} ondas contidas` : `O time caiu na onda ${hist.length}`)
+            : this.mode.course ? (e.win === 'CT' ? 'Curso de armas completo' : `Curso parou na etapa ${hist.length}`)
+            : e.win === 'draw' ? 'Empate' : `${e.win === 'T' ? 'Terroristas' : 'Contra-Terroristas'} vencem · ${this.snap?.round.sT ?? 0}–${this.snap?.round.sCT ?? 0}`;
           // espera o banner sumir antes de abrir a tabela
           window.setTimeout(() => { if (this.running) this.hud.endScreen(stats, hist, { you, ffa: this.mode.ffa, respawn: this.mode.respawn, title, cls: e.win === 'draw' || this.mode.ffa ? '' : e.win }); }, 2500);
         }
@@ -924,6 +931,13 @@ export class Game {
         // kit de música do MVP (depois da vinheta do round)
         const kit = musicById(this.snap?.players.find((q) => q.id === e.id)?.mu);
         if (kit) window.setTimeout(() => { if (this.running) this.audio.kitPhrase(kit, 'mvp'); }, 1300);
+        break;
+      }
+      case 'course': {
+        const best = Number(localStorage.getItem('ebrashot.course.best') ?? 0);
+        const rec = e.done && (!best || e.t < best);
+        if (rec) localStorage.setItem('ebrashot.course.best', String(e.t));
+        this.hud.feedMsg(e.done ? `Curso completo em ${fmtTime(e.t)}${rec ? ' · NOVO RECORDE!' : ` · recorde ${fmtTime(best)}`}` : `Curso parou na etapa ${e.stage}/${COURSE.length}`);
         break;
       }
       case 'halftime': this.hud.banner('INTERVALO<small>Troca de lados</small>', '', 4); break;
@@ -1376,7 +1390,7 @@ export class Game {
   private payout(win: string, stat?: MatchStat, rounds = 1) {
     const kills = stat?.kw;
     // online com conta o servidor paga (e avisa por onAccount); treino não paga
-    if (this.mode.practice || (!this.conn.offline && account())) return;
+    if (this.mode.practice || this.mode.course || (!this.conn.offline && account())) return;
     const snap = this.snap;
     const me = snap?.players.find((p) => p.id === snap.you);
     if (!snap || !me) return;

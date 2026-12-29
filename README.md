@@ -1,6 +1,6 @@
 # Ebrashot
 
-FPS tático 3D low poly para navegador, com 6 mapas e 18 modos em três grupos: principais (Competitivo, Premier com escolha e banimento de mapas, Mata-mata e mais), jogos de guerra (Corrida Armamentista, Demolição, Atiradores Voadores, Retomada) e minimodos. Roda em PC e celular. Tem modo offline contra bots, multiplayer em squad com servidor autoritativo, contas com ranking Elo, demos e modo espectador. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
+FPS tático 3D low poly para navegador, com 6 mapas e 20 modos em três grupos: principais (Competitivo, Premier com escolha e banimento de mapas, Mata-mata e mais), jogos de guerra (Corrida Armamentista, Demolição, Atiradores Voadores, Retomada, Cooperativo contra ondas) e minimodos (incluindo o Curso de Armas). Roda em PC e celular. Tem modo offline contra bots, multiplayer em squad com servidor autoritativo, contas com ranking Elo, demos e modo espectador. Todos os modelos (mapa, armas, personagens) e todos os sons são gerados por código, sem nenhum asset externo.
 
 ## Como rodar
 
@@ -100,6 +100,8 @@ Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também ab
 | Só Headshot | Mata-mata todos contra todos em que bala só causa dano na cabeça (faca, granadas e Zeus valem). 8 min |
 | Faca e Choque | Só faca, Zeus e uma HE por round, sem bomba; round que acaba no tempo vai para quem tem mais vivos (empate: CT). 16 rounds |
 | Disciplina de Gatilho | Competitivo em que cada disparo que não acerta ninguém tira 5 de vida do atirador (na escopeta conta o disparo inteiro). 16 rounds |
+| Cooperativo | Até 2 jogadores no CT (sozinho, um bot aliado entra) contra 8 ondas de bots TR que caçam o time: pistolas, pistolas pesadas, SMGs, escopetas, fuzis, fuzis com HE, atiradores e a onda final com armadura pesada. A onda cresce com o número de jogadores e a dificuldade sobe a cada uma. Compra entre ondas; quem morreu volta na próxima. Se o time inteiro cair, acabou; resistir até o fim do tempo também conta como onda contida. Não vale rating |
+| Curso de Armas | Tutorial cronometrado em 6 etapas (USP-S, Desert Eagle, MP9, M4A1-S, AWP, faca), cada uma com uma dica e alvos parados a uma distância própria da arma, sempre visíveis no radar. Estourar o tempo de uma etapa encerra o curso. O melhor tempo fica salvo e aparece na tela Carreira. Não dá pontos nem XP |
 | Treino | Sem limite de tempo, $16.000 e compra liberada em qualquer lugar, munição e granadas infinitas, bots parados como alvos. V liga o voo livre (noclip) e, com granada na mão, aparece a trajetória prevista |
 
 Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.

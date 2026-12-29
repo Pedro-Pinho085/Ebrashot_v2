@@ -10,6 +10,7 @@ import { type MapData, inRect, rectCenter } from './map';
 import { type MapId, buildMap, ensureNav } from './maps';
 import { ARMS_RACE, ARMS_RACE_KILLS, DEMOLITION, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
 import { graffitiById, musicById, sanitizeSpec } from './items';
+import { COURSE, courseStage, waveDiff, waveOf, waveSize } from './coop';
 import { RADIO, calloutAt } from './callouts';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
@@ -193,6 +194,8 @@ export class Match {
   private history: { tick: number; poses: Map<number, HitboxPose> }[] = [];
   private botNameIdx = 0;
   private overT = 0;
+  /** Curso de armas: tempo somado das etapas */
+  courseT = 0;
   /** arma bônus do Mata-mata e até quando vale */
   dmBonus: WeaponId | null = null;
   private dmBonusUntil = 0;
@@ -233,7 +236,7 @@ export class Match {
     const id = this.nextId++;
     const base = createPlayerState(id);
     const tCount = this.teamPlayers('T').length, ctCount = this.teamPlayers('CT').length;
-    const tm: Team = team ?? (tCount <= ctCount ? 'T' : 'CT');
+    const tm: Team = (this.mode.coop || this.mode.course) && !isBot ? 'CT' : team ?? (tCount <= ctCount ? 'T' : 'CT');
     const p: ServerPlayer = Object.assign(base, {
       name: name.slice(0, 16) || 'Jogador', team: tm, isBot, money: this.mode.startMoney, hp: 100, armor: 0, helmet: false, kit: false,
       kills: 0, deaths: 0, assists: 0, queue: [], lastSeq: 0, lastCmd: emptyCmd(), brain: null as BotBrain | null,
@@ -267,7 +270,13 @@ export class Match {
   isEnemy(a: ServerPlayer, b: ServerPlayer) { return a.id !== b.id && (this.mode.ffa || a.team !== b.team); }
   /** O jogador p é inimigo do dono de uma granada/fogo? */
   private hostileTo(p: ServerPlayer, ownerId: number, ownerTeam: Team) { return this.mode.ffa ? p.id !== ownerId : p.team !== ownerTeam; }
-  private teamTarget(t: Team) { return (t === 'T' ? this.mode.tSize : this.mode.ctSize) ?? this.opts.botsPerTeam; }
+  private teamTarget(t: Team) {
+    if (t === 'T' && this.mode.coop) return waveSize(Math.max(1, this.round), this.humans().length);
+    if (t === 'T' && this.mode.course) return courseStage(Math.max(1, this.round)).targets;
+    if (t === 'CT' && (this.mode.coop || this.mode.course)) return Math.max(this.mode.ctSize ?? 1, this.humans().length);
+    return (t === 'T' ? this.mode.tSize : this.mode.ctSize) ?? this.opts.botsPerTeam;
+  }
+  private humans() { return [...this.players.values()].filter((p) => !p.isBot); }
 
   /** Mantém cada time com `botsPerTeam` jogadores no mínimo, usando bots. */
   balanceBots() {
@@ -289,6 +298,7 @@ export class Match {
   setTeam(id: number, team: Team) {
     const p = this.players.get(id);
     if (!p || p.team === team) return;
+    if ((this.mode.coop || this.mode.course) && !p.isBot && team === 'T') return; // o TR é das ondas/alvos
     if (p.alive) this.kill(p, null, 'world', false, false, true);
     p.team = team;
     this.giveDefaults(p, true);
@@ -343,7 +353,17 @@ export class Match {
     const nodes = this.map.nav.nodes;
     const toward = (from: V3, to: V3) => Math.atan2(-(to.x - from.x), -(to.z - from.z));
     // Treino: humanos nascem na base do time; bots espalhados pelo mapa como alvo
-    if (this.mode.respawn && nodes.length && (!this.mode.practice || p.isBot)) {
+    if (this.mode.course && p.team === 'T' && nodes.length) {
+      // alvos do curso: a uma distância do spawn CT que combina com a arma da etapa
+      const st = courseStage(this.round), o = this.map.spawns.CT[0];
+      const d = (n: V3) => Math.hypot(n.x - o.x, n.z - o.z);
+      let cand = nodes.filter((n) => d(n) >= st.near && d(n) <= st.far && free(n) && Math.abs(n.y - o.y) < 4);
+      if (cand.length < 3) cand = nodes.filter((n) => d(n) >= st.near * 0.5 && d(n) <= st.far * 1.6 && free(n));
+      if (!cand.length) cand = nodes.filter(free);
+      const pick = cand[Math.floor(Math.random() * cand.length)] ?? nodes[0];
+      return { pos: { ...pick }, yaw: toward(pick, o) };
+    }
+    if ((this.mode.respawn || (this.mode.coop && p.team === 'T')) && nodes.length && (!this.mode.practice || p.isBot)) {
       const enemies = [...this.players.values()].filter((o) => o.alive && this.isEnemy(p, o));
       let best = nodes[0], bestScore = -Infinity;
       for (let i = 0; i < 14; i++) {
@@ -377,6 +397,7 @@ export class Match {
     p.spawnTime = this.time; p.respawnAt = 0; p.protectUntil = this.time + this.mode.protect; p.firedSinceSpawn = false;
     this.applyLoadout(p);
     p.infAmmo = this.mode.practice;
+    if (this.mode.course && p.team === 'T') p.revealUntil = this.time + 1e6; // alvos sempre no radar
     p.grav = this.mode.gravity; p.airAim = this.mode.airAim;
     p.brain?.onSpawn(this, p);
     p.plantT = 0; p.defuseT = 0; p.flashEnd = 0; p.dmgFrom.clear(); p.burnAcc = 0; p.healLeft = 0; p.revealUntil = 0;
@@ -389,7 +410,21 @@ export class Match {
   /** Equipamento que o modo dá ao nascer. */
   private applyLoadout(p: ServerPlayer) {
     const m = this.mode;
-    if (m.id === 'armsrace') {
+    if (m.coop && p.team === 'T') {
+      // onda: arma sorteada da lista da onda
+      const w = waveOf(this.round);
+      p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
+      const id = w.weapons[Math.floor(Math.random() * w.weapons.length)], def = WEAPONS[id];
+      p.inv[def.slot === 0 ? 'primary' : 'secondary'] = { id, mag: def.mag, res: def.reserve };
+      if (def.slot === 0) p.inv.secondary = { id: 'glock', mag: WEAPONS.glock.mag, res: WEAPONS.glock.reserve };
+      if (w.armor) { p.armor = 100; p.helmet = !!w.helmet; }
+      if (w.heavy) { p.armor = 200; p.helmet = true; p.heavy = true; }
+      if (w.he) p.inv.nades.he = 1;
+    } else if (m.course && p.team === 'CT') {
+      const st = courseStage(this.round);
+      p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
+      if (st.w !== 'knife') { const def = WEAPONS[st.w]; p.inv[def.slot === 0 ? 'primary' : 'secondary'] = { id: st.w, mag: def.mag, res: def.reserve }; }
+    } else if (m.id === 'armsrace') {
       const w = ARMS_RACE[Math.min(p.level, ARMS_RACE.length - 1)];
       p.inv.primary = null; p.inv.secondary = null; p.inv.nades = emptyNades(); p.inv.zeus = 0; p.inv.c4 = false;
       if (w !== 'knife') {
@@ -797,6 +832,20 @@ export class Match {
       const n = this.map.nav.nodes[nodes[Math.floor(Math.random() * nodes.length)]] ?? this.map.siteCenters[this.plan.site];
       this.bomb = { st: 'planted', pos: { x: n.x, y: n.y, z: n.z }, site: this.plan.site, left: BOMB_TIMER, carrier: 0, defuser: 0, itemId: 0 };
     }
+    if (this.mode.coop || this.mode.course) {
+      // ondas/etapas: o tamanho do TR muda a cada round
+      for (const p of [...this.players.values()]) if (p.isBot && p.team === 'T' && p.alive) { p.alive = false; p.hp = 0; }
+      this.balanceBots();
+      if (this.mode.coop) {
+        const d = waveDiff(this.round, this.opts.difficulty);
+        for (const p of this.players.values()) if (p.isBot && p.team === 'T' && !p.away) p.brain = new BotBrain(d);
+        const w = waveOf(this.round);
+        this.broadcast({ e: 'msg', text: `ONDA ${this.round}/${this.maxRounds}: ${this.teamPlayers('T').length} inimigos (${w.name})` });
+      } else {
+        const st = courseStage(this.round);
+        this.broadcast({ e: 'msg', text: `ETAPA ${this.round}/${COURSE.length}: ${WEAPONS[st.w].name}. ${st.tip}` });
+      }
+    }
     this.roundDmg.clear(); this.firstKillDone = false; this.objectiveBy = 0;
     this.world.off.clear(); // portas fechadas e vidros novos a cada round
     let ctKits = 0;
@@ -826,7 +875,7 @@ export class Match {
     for (const p of this.players.values()) {
       if (p.brain) {
         p.brain.onRoundStart(this, p, p.team === 'CT' ? ctIdx++ : 0);
-        if (this.mode.buy === 'econ') botBuy(this, p);
+        if (this.mode.buy === 'econ' && !(this.mode.coop && p.team === 'T')) botBuy(this, p);
       }
     }
     this.broadcast({ e: 'roundStart', round: this.round });
@@ -856,6 +905,7 @@ export class Match {
     }
     for (const p of this.players.values()) { p.busy = false; p.plantT = 0; p.defuseT = 0; }
     this.roundLog.push({ w: win, r: reason });
+    if (this.mode.course) this.courseT += this.roundElapsed;
     this.broadcast({ e: 'roundEnd', win, reason });
     this.awardMvp(win, reason);
     for (const p of this.players.values()) if (!p.isBot) this.toPlayer(p, { e: 'dmgrep', rows: this.dmgRows(p) });
@@ -907,6 +957,22 @@ export class Match {
   }
 
   private afterPost() {
+    if (this.mode.coop || this.mode.course) {
+      const last = this.roundLog[this.roundLog.length - 1];
+      const lost = last?.w === 'T';
+      if (lost || this.round >= this.maxRounds) {
+        const win: Team = lost ? 'T' : 'CT';
+        if (this.mode.course) {
+          this.broadcast({ e: 'course', t: Math.round(this.courseT * 10) / 10, done: !lost, stage: this.round });
+          this.courseT = 0;
+        } else this.broadcast({ e: 'msg', text: lost ? `O time caiu na onda ${this.round}` : `Todas as ${this.maxRounds} ondas contidas!` });
+        this.phase = 'over'; this.overT = 10;
+        this.broadcast({ e: 'matchEnd', win, stats: this.matchStats(), hist: this.roundLog.slice() });
+        return;
+      }
+      this.startRound();
+      return;
+    }
     const ot = this.mode.overtime;
     // tempo normal ou bloco de prorrogação atual
     const block = this.otBase ? ot : this.maxRounds;
@@ -965,7 +1031,7 @@ export class Match {
 
   private resetMatch() {
     this.score = { T: 0, CT: 0 }; this.lossStreak = { T: 0, CT: 0 }; this.round = 0; this.otBase = 0;
-    this.dmBonus = null; this.dmBonusUntil = 0; this.dmBonusNext = DM_BONUS_EVERY; this.roundLog = [];
+    this.dmBonus = null; this.dmBonusUntil = 0; this.dmBonusNext = DM_BONUS_EVERY; this.roundLog = []; this.courseT = 0;
     this.timeouts = { T: 3, CT: 3 }; this.timeoutNext = null; this.vote = null;
     for (const p of this.players.values()) {
       p.money = this.mode.startMoney; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; p.level = 0; p.lvlKills = 0; p.pts = 0; p.respawnAt = 0;
@@ -1063,7 +1129,7 @@ export class Match {
     if (this.phase === 'freeze') {
       this.phaseLeft -= DT;
       if (this.phaseLeft <= 0) {
-        this.phase = 'live'; this.phaseLeft = this.mode.respawn ? this.mode.timeLimit : this.mode.roundTime; this.roundElapsed = 0;
+        this.phase = 'live'; this.phaseLeft = this.mode.respawn ? this.mode.timeLimit : this.mode.course ? courseStage(this.round).time : this.mode.roundTime; this.roundElapsed = 0;
         for (const p of this.players.values()) p.frozen = false;
         this.broadcast({ e: 'live' });
       }
@@ -1079,7 +1145,7 @@ export class Match {
 
     if (this.map.doors.length && this.tickN % 8 === 0) this.botDoors();
     for (const p of this.players.values()) {
-      if (p.brain && this.mode.practice && p.isBot) {
+      if (p.brain && ((this.mode.practice && p.isBot) || (this.mode.course && p.team === 'T'))) {
         // Treino: bots ficam parados como alvo (olhando para onde nasceram)
         const c = emptyCmd(p.lastSeq + 1); c.yaw = p.yaw; c.btn = (this.tickN >> 8) % 4 === 1 ? BTN_CROUCH : 0;
         this.processCmd(p, c);
@@ -1150,8 +1216,8 @@ export class Match {
       if (this.mode.hostage && this.stepHostages()) return;
       this.phaseLeft -= DT;
       if (this.phaseLeft <= 0) {
-        let win: Team = this.mode.hostage ? 'T' : 'CT';
-        if (!this.mode.bomb && !this.mode.hostage) {
+        let win: Team = this.mode.hostage || this.mode.course ? 'T' : 'CT';
+        if (!this.mode.bomb && !this.mode.hostage && !this.mode.coop && !this.mode.course) {
           const alive = (t: Team) => this.teamPlayers(t).filter((x) => x.alive).length;
           win = alive('T') > alive('CT') ? 'T' : 'CT';
         }

@@ -4,7 +4,7 @@ import type { WeaponId } from './weapons';
 export type TW = WeaponId | [WeaponId, WeaponId];
 
 export type ModeId = 'competitive' | 'premier' | 'short' | 'casual' | 'wingman' | 'deathmatch' | 'tdm' | 'dmteam' | 'armsrace' | 'demolition'
-  | 'lowgrav' | 'retakes' | 'hostage' | 'expert' | 'hsonly' | 'stabzap' | 'trigger' | 'practice';
+  | 'lowgrav' | 'retakes' | 'hostage' | 'expert' | 'hsonly' | 'stabzap' | 'trigger' | 'practice' | 'coop' | 'course';
 
 export interface ModeDef {
   id: ModeId;
@@ -71,6 +71,10 @@ export interface ModeDef {
   veto: boolean;
   /** loja com equipamento extra (armas brancas, escudo, minas, cargas, rastreio, cura, armadura pesada, botas) */
   gear: boolean;
+  /** Cooperativo: humanos no CT contra ondas de bots TR que caçam o time */
+  coop: boolean;
+  /** Curso de armas: uma etapa por arma contra alvos parados, cronometrado */
+  course: boolean;
 }
 
 /** Equipamento fixo de um modo (arma por time: [TR, CT]). */
@@ -80,7 +84,7 @@ const base: Omit<ModeDef, 'id' | 'name' | 'desc'> = {
   tSize: null, ctSize: null, maxRounds: 24, freeze: 8, roundTime: 115, buyTime: 20, startMoney: 800, maxMoney: 16000,
   bomb: true, retake: false, respawn: false, respawnDelay: 0, ffa: false, timeLimit: 0, halftime: true,
   freeArmor: false, freeKit: false, sites: ['A', 'B'], buy: 'econ', protect: 0, killRewardMul: 1, overtime: 0, otMoney: 0, practice: false, hostage: false,
-  group: 'main', dm: false, dmTeam: null, loadout: null, demolition: false, gravity: 1, airAim: false, onceWeapons: false, hsOnly: false, missDmg: 0, veto: false, gear: false,
+  group: 'main', dm: false, dmTeam: null, loadout: null, demolition: false, gravity: 1, airAim: false, onceWeapons: false, hsOnly: false, missDmg: 0, veto: false, gear: false, coop: false, course: false,
 };
 const dmBase: Omit<ModeDef, 'id' | 'name' | 'desc'> = {
   ...base, bomb: false, respawn: true, respawnDelay: 2, timeLimit: 600, halftime: false, buy: 'free', freeArmor: true, freeze: 3, protect: 3, maxRounds: 1, dm: true,
@@ -141,6 +145,16 @@ export const MODES: Record<ModeId, ModeDef> = {
     retake: true,
     desc: 'A C4 já está plantada. 4 CT retomam o bombsite contra 3 TR. No congelamento, escolha sua carta de equipamento (B): pistolas no início, rifles a partir do 4º round.',
   },
+  coop: {
+    ...base, id: 'coop', name: 'Cooperativo', group: 'war', ctSize: 2, maxRounds: 8, freeze: 12, buyTime: 25, roundTime: 150, startMoney: 1600,
+    halftime: false, bomb: false, coop: true, gear: true,
+    desc: 'Você (e um amigo, ou um bot aliado) no CT contra 8 ondas de bots que caçam o time: pistolas, SMGs, escopetas, fuzis, atiradores e a onda final com armadura pesada. Dinheiro entre ondas; se o time cair, acabou.',
+  },
+  course: {
+    ...base, id: 'course', name: 'Curso de Armas', group: 'mini', ctSize: 1, maxRounds: 6, freeze: 3, roundTime: 80, halftime: false, bomb: false, buy: 'none',
+    course: true, killRewardMul: 0,
+    desc: 'Tutorial cronometrado: USP, Desert Eagle, MP9, M4A1-S, AWP e faca contra alvos parados, com uma dica por arma. Bata seu recorde.',
+  },
   hostage: {
     ...base, id: 'hostage', name: 'Resgate', gear: true, bomb: false, hostage: true, maxRounds: 16, overtime: 6, otMoney: 12500,
     desc: '2 reféns, um em cada bombsite, guardados pelos TR. O CT vence levando um refém até a base CT (segure E perto dele; quem carrega fica mais lento). O TR vence se o tempo acabar. Vence quem fizer 9.',
@@ -170,7 +184,7 @@ export const MODES: Record<ModeId, ModeDef> = {
 };
 
 export const MODE_LIST: ModeId[] = [
-  'competitive', 'premier', 'short', 'casual', 'wingman', 'hostage', 'deathmatch', 'tdm', 'dmteam', 'retakes', 'practice',
+  'competitive', 'premier', 'short', 'casual', 'wingman', 'hostage', 'deathmatch', 'tdm', 'dmteam', 'retakes', 'coop', 'practice', 'course',
   'armsrace', 'demolition', 'lowgrav', 'expert', 'hsonly', 'stabzap', 'trigger',
 ];
 export const MODE_GROUPS: { id: ModeDef['group']; name: string }[] = [

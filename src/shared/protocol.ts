@@ -108,6 +108,7 @@ export type GameEvent =
   | { e: 'roundEnd'; win: Team; reason: string }
   | { e: 'matchEnd'; win: Team | 'draw'; best?: string; stats?: MatchStat[]; hist?: RoundHist[] }
   | { e: 'halftime' }
+  | { e: 'course'; t: number; done: boolean; stage: number }
   | { e: 'msg'; text: string }
   | { e: 'buy'; ok: boolean; item: BuyItemId; reason?: string }
   | { e: 'pickup'; id: number; w: WeaponId }
