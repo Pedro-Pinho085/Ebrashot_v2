@@ -622,6 +622,7 @@ menu.innerHTML = `
       ${row('Céu e névoa atmosféricos', check('gAtmos'))}
       ${row('Sombra estática do mapa (ao longe; e no lugar da sombra em tempo real se ela estiver desligada)', check('gStaticShadow'))}
       ${row('Sangue', check('gBlood'))}
+      ${row('Decoração de fim de ano (luzes, árvores de Natal, fogos)', sel('festive', [['auto', 'Automática (dez. até Dia de Reis)'], ['on', 'Sempre ligada'], ['off', 'Desligada']]))}
       <p class="muted sg-note">${NEXT} aplicado na próxima partida. O resto muda na hora.</p>
       <div class="srow"><span>Teste de desempenho (percurso fixo, todas as predefinições)</span><div class="sctl">
         <select id="bench-maps"><option value="cur">Mapa escolhido</option><option value="all">Todos os mapas</option></select>
@@ -974,6 +975,7 @@ function fillSettings() {
         ps.forEach((p) => { p.value = 'custom'; });
       }
       game?.applyGraphics();
+      if (k === 'festive') menuScene?.applyFestive();
       if (k === 'gyro' && val === true) {
         const ok = await requestGyroPermission();
         if (!ok) { settings.gyro = false; (inp as HTMLInputElement).checked = false; alert('Giroscópio não disponível ou permissão negada.'); }

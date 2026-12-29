@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Festive, festiveActive } from './render/festive';
 import type { Team } from '../shared/constants';
 import { buildMap } from '../shared/maps';
 import type { WeaponId } from '../shared/weapons';
@@ -64,6 +65,9 @@ export class MenuScene {
       (this.scene.fog as THREE.Fog).near = 40; (this.scene.fog as THREE.Fog).far = 260;
     }
     this.scene.add(map);
+    this.festive = new Festive(md, true);
+    this.festive.visible = festiveActive(settings.festive);
+    this.scene.add(this.festive.group);
 
     canvas.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
@@ -140,6 +144,10 @@ export class MenuScene {
 
   stop() { this.running = false; cancelAnimationFrame(this.raf); }
 
+  private festive: Festive;
+  /** Liga/desliga a decoração de fim de ano conforme a configuração. */
+  applyFestive() { this.festive.visible = festiveActive(this.settings.festive); }
+
   private frame = (now: number) => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.frame);
@@ -147,6 +155,7 @@ export class MenuScene {
     this.last = now;
     this.t += dt;
     this.animate(dt);
+    this.festive.update(dt);
     this.renderer.render(this.scene, this.camera);
   };
 

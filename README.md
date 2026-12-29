@@ -105,6 +105,8 @@ Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também ab
 | Curso de Armas | Tutorial cronometrado em 6 etapas (USP-S, Desert Eagle, MP9, M4A1-S, AWP, faca), cada uma com uma dica e alvos parados a uma distância própria da arma, sempre visíveis no radar. Estourar o tempo de uma etapa encerra o curso. O melhor tempo fica salvo e aparece na tela Carreira. Não dá pontos nem XP |
 | Treino | Sem limite de tempo, $16.000 e compra liberada em qualquer lugar, munição e granadas infinitas, bots parados como alvos. V liga o voo livre (noclip) e, com granada na mão, aparece a trajetória prevista |
 
+**Decoração de fim de ano** (Configurações → Vídeo avançado: automática de 1º de dezembro ao Dia de Reis, sempre ligada ou desligada; muda na hora): fios de luzes piscando no topo das paredes e cruzando as ruas a 4 m de altura, guirlandas nas paredes, uma árvore de Natal enfeitada (bolas, luzes em espiral, estrela e presentes) do lado de fora perto de cada base, árvores menores ao redor, faixas de "Boas Festas · Feliz <ano>" e fogos de artifício no céu, sem som para não confundir com tiro. Também aparece no fundo do menu. É só visual: nada fica no meio da área jogável e nada entra na colisão. Na qualidade de efeitos baixa usa menos lâmpadas e faíscas.
+
 Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.
 
 ### Inventário (pinturas, facas, luvas, adesivos, grafites, música)

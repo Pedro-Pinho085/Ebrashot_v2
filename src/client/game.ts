@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Festive, festiveActive } from './render/festive';
 import { ROYALE_GRACE } from '../shared/royale';
 import { COURSE, WAVES, courseStage, fmtTime, waveOf } from '../shared/coop';
 import { DT, type Team, TICK_RATE } from '../shared/constants';
@@ -188,6 +189,7 @@ export class Game {
     this.effects.lightsOn = g.gDynLights;
     if (!g.gDynLights && this.effects.light) this.effects.light.intensity = 0;
     this.effects.blood = g.gBlood;
+    if (this.festive) this.festive.visible = festiveActive(g.festive);
     const newFx = this.effects.setGpuParticles(g.gGpuParticles);
     // shaders novos compilados já, não no primeiro uso (evita travada ao ver a primeira fumaça)
     const newSmoke = this.effects.setVolumetricSmoke(g.gVolSmoke, smokeSteps(g.gEffects, this.mobile));
@@ -257,6 +259,10 @@ export class Game {
     this.world3d.onEnv = (env) => this.vm.setLook(this.map.theme.look, env);
     this.vm.setLook(this.map.theme.look, this.world3d.env);
     this.sun = this.world3d.w.sun;
+    // decoração de fim de ano (grupo à parte: liga/desliga sem refazer o mapa)
+    this.festive = new Festive(this.map, lite);
+    this.festive.visible = festiveActive(g.festive);
+    this.scene.add(this.festive.group);
     this.perf = new PerfMonitor(this.renderer);
     this.dyn2 = new DynRes(this.mobile ? 1000 / 30 : 1000 / 60);
     canvas.addEventListener('webglcontextlost', this.onCtxLost);
@@ -425,6 +431,7 @@ export class Game {
     this.last = now;
     this.perf.begin(dtRaw * 1000);
     const dt = Math.min(0.1, Math.max(0, dtRaw));
+    this.frameDt = dt;
     this.acc += dt;
     let n = 0;
     while (this.acc >= DT && n < 6) { this.tick(); this.acc -= DT; n++; }
@@ -1398,6 +1405,8 @@ export class Game {
     this.audio.snowPuff(p);
   }
 
+  private festive: Festive | null = null;
+  private frameDt = 0;
   private zoneWall: THREE.Mesh | null = null;
   private beamGeo: THREE.CylinderGeometry | null = null;
   private zoneNext: THREE.Mesh | null = null;
@@ -1547,6 +1556,7 @@ export class Game {
   // ---------------------------------------------------------------- render
   private render() {
     if (this.ctxLost) return;
+    this.festive?.update(this.frameDt);
     this.world3d.update();
     this.perf.gpuBegin();
     this.world3d.draw(this.vmVisible ? this.vm : null);

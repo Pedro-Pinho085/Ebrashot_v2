@@ -74,6 +74,8 @@ export interface Settings extends GfxCore {
   gContrast: number;
   gSat: number;
   gBlood: boolean;
+  /** decoração de fim de ano (luzes, árvores, fogos): 'auto' liga de 1/12 a 6/1 */
+  festive: 'auto' | 'on' | 'off';
   // viewmodel (arma em primeira pessoa)
   vmFov: number; // viewmodel_fov
   vmX: number; // viewmodel_offset_x
@@ -138,6 +140,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gContrast: 1,
   gSat: 1,
   gBlood: true,
+  festive: 'auto',
   vmFov: 60,
   vmX: 1,
   vmY: 1,
