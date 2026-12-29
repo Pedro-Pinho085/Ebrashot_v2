@@ -1,3 +1,4 @@
+import type { MusicDef } from '../shared/items';
 import type { Mat } from '../shared/map';
 import type { V3 } from '../shared/math';
 import { type WeaponDef, type WeaponId, WEAPONS, shotSound } from '../shared/weapons';
@@ -716,7 +717,31 @@ export class GameAudio {
   }
 
   /** Vinhetas curtas (originais) de início de round, vitória, derrota e bomba plantada. */
+  /** Kit de música equipado: troca a vinheta de início de round e toca no MVP. */
+  kit: MusicDef | null = null;
+
+  /** Frase curta de um kit de música (escala, timbre e andamento do kit). */
+  kitPhrase(k: MusicDef, kind: 'start' | 'mvp') {
+    const d = this.out(undefined, 3, 0, 0.5, 2, 'music');
+    if (!d || !this.ctx) return;
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = k.wave === 'square' ? 2400 : 3600;
+    lp.connect(d);
+    const beat = 0.17 / k.tempo; // tempo do kit é um multiplicador
+    const f = (deg: number) => { const n = k.scale.length, o = Math.floor(deg / n), i = ((deg % n) + n) % n; return k.root * Math.pow(2, o + k.scale[i] / 12); };
+    // melodia: mvp mais longa e subindo; início curto e afirmativo
+    const line = kind === 'mvp' ? [0, 2, 4, 3, 4, 6, 7, 9, 7] : [0, 4, 2, 7];
+    line.forEach((deg, i) => {
+      const at = i * beat, len = i === line.length - 1 ? beat * 4 : beat * 0.9;
+      this.tone(lp, k.wave, f(deg), f(deg), 0.06, len, at, 0.01);
+      this.tone(lp, 'sine', f(deg) * 2, f(deg) * 2, 0.012, len * 0.7, at, 0.01);
+    });
+    if (k.bass) for (let i = 0; i < line.length; i += 2) this.tone(d, 'sine', f(line[i]) / 4, f(line[i]) / 4, 0.16, beat * 1.8, i * beat, 0.005);
+    const endAt = (line.length - 1) * beat;
+    [0, 2, 4].forEach((deg) => this.tone(lp, 'triangle', f(deg + 7), f(deg + 7), 0.025, beat * 4, endAt, 0.02));
+  }
+
   jingle(kind: 'start' | 'win' | 'lose' | 'planted') {
+    if (kind === 'start' && this.kit) { this.kitPhrase(this.kit, 'start'); return; }
     const d = this.out(undefined, 3, 0, 0.5, 2, 'music');
     if (!d || !this.ctx) return;
     const c = this.ctx;

@@ -115,6 +115,7 @@ export class DemoConnection implements Connection, DemoControl {
   setPrefs() {}
   chat() {}
   mark() {}
+  spray() {}
   radio() {}
   callVote() {}
   castVote() {}

@@ -1,13 +1,15 @@
 import { injectAtmosFog } from './atmosphere';
 import * as THREE from 'three';
 import { buildCatalogWeapon, setNoSuppressor, side } from './weaponCatalog';
-import { buildHD } from './guns';
+import { buildHD, buildKnifeHD } from './guns';
 import { B as kB, P as kP, T as kT, TX as kTX } from './guns/kit';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chamferBox } from './mapRich';
 import type { Team } from '../../shared/constants';
 import { type WeaponId, WEAPONS } from '../../shared/weapons';
-import { type SkinDef, skinById, skinColor } from '../../shared/skins';
+import { type PaintCtx, paintFace, paintIsMetal } from '../../shared/skins';
+import { parseSpec } from '../../shared/items';
+import { addWeaponDecals } from './decals';
 
 /** Material único com cores por vértice: um draw call por peça mesclada. PBR fosco para casar com a luz estilizada. */
 export const VC_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, flatShading: true });
@@ -249,10 +251,20 @@ const _e = new THREE.Euler();
 const _c = new THREE.Color();
 
 /** Construtor de geometria low poly com cores por vértice e mescla final. Com surf=true grava a superfície por vértice (WEAPON_MAT). */
-/** Skin aplicada às armas montadas agora (só durante buildWeapon). */
-let activeSkin: SkinDef | null = null;
-let skinPart = 0;
+/** Pintura aplicada ao que está sendo montado agora (arma, faca ou luva). */
+let activePaint: PaintCtx | null = null;
+/** Na luva só as cores escolhidas recebem pintura. */
+let paintOnly: Set<number> | null = null;
 let incendiary = false;
+/** Tipo de faca escolhido (k-...) durante buildWeapon('knife'). */
+let activeKnife = '';
+
+/** Monta algo (mãos do viewmodel, por exemplo) com uma pintura aplicada às cores pedidas. */
+export function withPaint<T>(ctx: PaintCtx | null, only: number[] | null, fn: () => T): T {
+  const a = activePaint, o = paintOnly;
+  activePaint = ctx; paintOnly = only ? new Set(only) : null;
+  try { return fn(); } finally { activePaint = a; paintOnly = o; }
+}
 
 export class GeoBuilder {
   parts: THREE.BufferGeometry[] = [];
@@ -268,17 +280,34 @@ export class GeoBuilder {
     const n = g.getAttribute('position').count;
     const cols = new Float32Array(n * 3);
     const orig = color;
-    if (activeSkin && this.surf) color = skinColor(activeSkin, color, skinPart++);
-    _c.setHex(color);
-    // variação mínima por face (o relevo e o acabamento já dão vida à superfície)
-    for (let i = 0; i < n; i++) {
-      const f = 0.975 + (((i / 3) | 0) % 3) * 0.0125;
-      cols[i * 3] = _c.r * f; cols[i * 3 + 1] = _c.g * f; cols[i * 3 + 2] = _c.b * f;
+    const paint = activePaint && this.surf && (!paintOnly || paintOnly.has(orig)) ? activePaint : null;
+    const edge = this.surf ? edgeMask(g) : null;
+    const surf = this.surf ? new Float32Array(n).fill(surfOf(orig)) : null;
+    if (paint) {
+      // pintura por face: padrão pela posição da face e semente, desgaste começando nas quinas
+      const pos = g.getAttribute('position') as THREE.BufferAttribute;
+      const metal = paintIsMetal(paint.def.kind);
+      const ps = paint.mode === 'glove' ? surfOf(orig) : metal ? Surf.Metal : Surf.Paint;
+      // cor por vértice (a malha não é indexada: vértices na mesma posição dão a mesma cor, o padrão fica contínuo)
+      for (let k = 0; k < n; k++) {
+        const r = paintFace(paint, orig, pos.getX(k), pos.getY(k), pos.getZ(k), edge![k]);
+        _c.setHex(r.c);
+        const f = 0.975 + (((k / 3) | 0) % 3) * 0.0125;
+        cols[k * 3] = _c.r * f; cols[k * 3 + 1] = _c.g * f; cols[k * 3 + 2] = _c.b * f;
+        surf![k] = r.worn || r.c === orig ? surfOf(orig) : ps;
+      }
+    } else {
+      _c.setHex(color);
+      // variação mínima por face (o relevo e o acabamento já dão vida à superfície)
+      for (let i = 0; i < n; i++) {
+        const f = 0.975 + (((i / 3) | 0) % 3) * 0.0125;
+        cols[i * 3] = _c.r * f; cols[i * 3 + 1] = _c.g * f; cols[i * 3 + 2] = _c.b * f;
+      }
     }
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     if (this.surf) {
-      g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(n).fill(activeSkin?.kind === 'metal' ? Surf.Metal : surfOf(orig)), 1));
-      g.setAttribute('edge', new THREE.BufferAttribute(edgeMask(g), 1));
+      g.setAttribute('surf', new THREE.BufferAttribute(surf!, 1));
+      g.setAttribute('edge', new THREE.BufferAttribute(edge!, 1));
     }
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     this.parts.push(g);
@@ -342,19 +371,28 @@ export interface WeaponModel {
 /** Distância lateral entre as duas Berettas (espaço da arma). */
 export const DUAL_GAP = 0.24;
 
-/** Arma low poly modular. Frente = -Z, origem = empunhadura. `skin` recolore as peças (só armas de fogo). */
+/**
+ * Arma low poly modular. Frente = -Z, origem = empunhadura.
+ * `skin` é o texto do item (ver items.ts: pintura, desgaste, semente, contador, adesivos; na faca, o tipo).
+ */
 export function buildWeapon(id: WeaponId, skin = ''): WeaponModel {
   // sufixo "~ns": USP-S/M4A1-S sem o silenciador
   const ns = skin.endsWith('~ns');
   if (ns) skin = skin.slice(0, -3);
-  const def = skinById(skin);
-  const firearm = WEAPONS[id] && WEAPONS[id].slot <= 1;
-  activeSkin = def && firearm ? def : null;
-  skinPart = 0;
+  const spec = parseSpec(skin);
+  const firearm = WEAPONS[id] && WEAPONS[id].slot <= 1 && WEAPONS[id].cls !== 'shield';
+  const knife = id === 'knife';
+  activePaint = spec?.paint && (firearm || knife) ? { def: spec.paint, wear: spec.wear, seed: spec.seed, mode: knife ? 'knife' : 'gun' } : null;
+  paintOnly = null;
+  activeKnife = knife && spec?.base?.startsWith('k-') ? spec.base : '';
   setNoSuppressor(ns);
   // 'ct' na molotov: granada incendiária do CT
   incendiary = id === 'molotov' && skin === 'ct';
-  try { return buildWeaponRaw(id); } finally { activeSkin = null; setNoSuppressor(false); incendiary = false; }
+  try {
+    const m = buildWeaponRaw(id);
+    if (spec && (firearm || knife) && (spec.stickers.some(Boolean) || spec.count !== undefined)) addWeaponDecals(m, spec, knife);
+    return m;
+  } finally { activePaint = null; activeKnife = ''; setNoSuppressor(false); incendiary = false; }
 }
 
 function buildWeaponRaw(id: WeaponId): WeaponModel {
@@ -377,7 +415,7 @@ function buildWeaponRaw(id: WeaponId): WeaponModel {
     setSlide: (p: [number, number, number]) => { slidePos = p; },
   };
   // modelos novos (guns/) têm prioridade; os casos abaixo ficam como reserva
-  if (!buildHD(incendiary ? 'incendiary' : id, ctx)) switch (id) {
+  if (!(activeKnife && buildKnifeHD(activeKnife, ctx)) && !buildHD(incendiary ? 'incendiary' : id, ctx)) switch (id) {
     case 'knife': {
       // faca tática: cabo com dedeiras e anéis, guarda com espora, lâmina clip point com fio chanfrado
       side(g, [[-0.024, 0.015], [0.08, 0.013], [0.088, 0.008], [0.088, -0.012], [0.08, -0.016], [0.055, -0.016], [0.048, -0.012], [0.04, -0.018], [0.03, -0.018], [0.023, -0.012],

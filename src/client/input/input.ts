@@ -25,6 +25,7 @@ export interface InputHooks {
   onAutobuy?(): void;
   onRebuy?(): void;
   onNoclip?(): void;
+  onSpray?(): void;
   onVote?(yes: boolean): void;
   /** digitando no chat: o mouse só mira */
   isTyping?(): boolean;
@@ -152,6 +153,7 @@ export class Input {
         case 'radio': this.hooks.onRadio?.(); break;
         case 'ping': this.hooks.onPing?.(); break;
         case 'noclip': this.hooks.onNoclip?.(); break;
+        case 'spray': this.hooks.onSpray?.(); break;
         case 'voteYes': this.hooks.onVote?.(true); break;
         case 'voteNo': this.hooks.onVote?.(false); break;
         default: break;

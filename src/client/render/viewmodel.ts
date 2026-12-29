@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import type { Team } from '../../shared/constants';
 import type { PlayerState } from '../../shared/player';
 import { type WeaponId, WEAPONS } from '../../shared/weapons';
-import { GeoBuilder, type WeaponModel, buildWeapon } from './models';
+import { GeoBuilder, type WeaponModel, buildWeapon, withPaint } from './models';
+import { gloveById, parseSpec } from '../../shared/items';
+import type { PaintCtx } from '../../shared/skins';
 import { textures } from './textures';
 
 const POSE: Partial<Record<WeaponId, [number, number, number]>> = {
@@ -237,6 +239,23 @@ export class ViewModel {
     if (this.curId === 'molotov') { const id = this.curId; this.curId = ''; this.setWeapon(id); } // garrafa (TR) x incendiária (CT)
     else if (this.cur) this.buildArms(this.cur);
   }
+  private _gloves = '';
+  /** luvas equipadas (spec do item; '' = luvas do time) */
+  get gloves() { return this._gloves; }
+  set gloves(s: string) {
+    if (s === this._gloves) return;
+    this._gloves = s;
+    if (this.cur) this.buildArms(this.cur);
+  }
+  /** Paleta e pintura das luvas: as do item equipado ou as do time. */
+  private glovePal(): { pal: GlovePal; paint: PaintCtx | null } {
+    const sp = parseSpec(this._gloves);
+    const def = gloveById(sp?.base);
+    if (!sp || !def) return { pal: GLOVES[this.team], paint: null };
+    const skin = 0xb98a68;
+    const pal: GlovePal = { glove: def.base, pad: def.pad, tip: def.fingerless ? skin : def.base, cuff: def.longCuff ? def.pad : def.base };
+    return { pal, paint: sp.paint ? { def: sp.paint, wear: sp.wear, seed: sp.seed, mode: 'glove' } : null };
+  }
   /** viewmodel_fov (54..68 no CS) */
   fov = 60;
   /** viewmodel_offset_x/y/z (unidades do CS; 1 unidade ≈ 1 cm aqui) */
@@ -299,7 +318,9 @@ export class ViewModel {
     for (const o of this.armParts) o.removeFromParent();
     this.armParts = [];
     this.knifeArm = null;
-    const pal = GLOVES[this.team];
+    const gp0 = this.glovePal();
+    const pal = gp0.pal;
+    const paintOnly = [pal.glove, pal.cuff];
     const sleeve = this.team === 'T' ? 0x6e5232 : 0x2f3e57;
     const sleeveDark = this.team === 'T' ? 0x56402a : 0x243048;
     const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -310,8 +331,10 @@ export class ViewModel {
       const sl = len - 0.07;
       sqPrism(g, 0.025, 0.031, sl, sleeve, -sl / 2); // manga (mais grossa no cotovelo)
       sqPrism(g, 0.029, 0.03, 0.026, sleeveDark, -sl + 0.016); // dobra da manga
-      sqPrism(g, 0.021, 0.024, 0.08, pal.cuff, -len + 0.035); // punho da luva
-      sqPrism(g, 0.0235, 0.0235, 0.014, pal.pad, -len + 0.052); // tira de velcro
+      withPaint(gp0.paint, paintOnly, () => {
+        sqPrism(g, 0.021, 0.024, 0.08, pal.cuff, -len + 0.035); // punho da luva
+        sqPrism(g, 0.0235, 0.0235, 0.014, pal.pad, -len + 0.052); // tira de velcro
+      });
       const m = g.mesh();
       m.position.copy(a);
       m.quaternion.setFromUnitVectors(v(0, 0, -1), b.clone().sub(a).normalize());
@@ -320,7 +343,7 @@ export class ViewModel {
     };
     const hand = (parent: THREE.Object3D, p: THREE.Vector3, rot: [number, number, number], rx: number, ry: number, side: 1 | -1, top: 1 | -1 = 1, trigger = false) => {
       const g = new GeoBuilder(true);
-      boxHand(g, pal, rx, ry, side, top, trigger);
+      withPaint(gp0.paint, paintOnly, () => boxHand(g, pal, rx, ry, side, top, trigger));
       const m = g.mesh();
       m.position.copy(p);
       m.rotation.set(rot[0], rot[1], rot[2]);

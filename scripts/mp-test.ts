@@ -314,15 +314,20 @@ class TestClient {
   r2.send({ t: 'join', room: roomName, name: 'Skin2', team: 'CT', bots: 0, mode: 'retakes', map: 'vila' });
   const wl2 = await pp2;
   const all = ['glock', 'usp', 'p250', 'deagle', 'mac10', 'mp9', 'nova', 'galil', 'famas', 'ssg08', 'ak47', 'm4a1', 'm4a1s', 'sg553', 'aug', 'awp'];
-  r1.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, 'ouro'])) });
-  r2.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, '<script>'])) });
-  const seen = await r2.waitFor('snap', (m) => m.s.players.find((p) => p.id === wl1.id)?.sk === 'ouro', 5000);
-  assert.equal(seen.s.players.find((p) => p.id === wl2.id)!.sk, '', 'Skin inválida deveria ser ignorada');
+  const spec = 'ouro@0.123@45#3+s-gg,,,';
+  r1.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, spec])), gloves: 'g-moto/carmesim@0.2@7', music: 'm-samba', graffiti: 'gr-gg', knife: 'k-karambit/tigre@0.1@9' });
+  r2.send({ t: 'pref', skins: Object.fromEntries(all.map((w) => [w, '<script>'])), gloves: 'k-karambit', music: 'm-naoexiste' });
+  const seen = await r2.waitFor('snap', (m) => m.s.players.find((p) => p.id === wl1.id)?.sk === spec, 5000);
+  const o1 = seen.s.players.find((p) => p.id === wl1.id)!, o2 = seen.s.players.find((p) => p.id === wl2.id)!;
+  assert.equal(o2.sk, '', 'Skin inválida deveria ser ignorada');
+  assert.equal(o1.gl, 'g-moto/carmesim@0.200@7', 'Luvas deveriam aparecer para os outros');
+  assert.equal(o1.mu, 'm-samba', 'Kit de música deveria aparecer para os outros');
+  assert.ok(!o2.gl && !o2.mu, 'Faca no lugar de luva e kit inexistente deveriam ser recusados');
   const frz = await r1.waitFor('snap', (m) => m.s.round.phase === 'freeze' && (m.s.me?.cards.length ?? 0) > 1, 8000);
   const want = frz.s.me!.card === 0 ? 1 : 0;
   r1.send({ t: 'card', i: want });
   await r1.waitFor('snap', (m) => m.s.me?.card === want, 3000);
-  console.log(`15) Skin visível para o outro jogador, skin inválida recusada, carta ${want + 1} de ${frz.s.me!.cards.length} escolhida na Retomada`);
+  console.log(`15) Pintura (desgaste, padrão, contador, adesivo), luvas e kit visíveis para o outro jogador, inválidos recusados, carta ${want + 1} de ${frz.s.me!.cards.length} escolhida na Retomada`);
   r1.close(); r2.close();
 
   // 8) Chat de time e votação (pausa tática) entre dois humanos do mesmo time

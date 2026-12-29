@@ -1,6 +1,6 @@
 // Conta do jogador no servidor: login, perfil, ranking e carteira de skins.
 // O token fica no localStorage junto com o endereço do servidor que o emitiu.
-import type { WeaponId } from '../shared/weapons';
+import type { Inventory } from '../shared/items';
 
 // mesmo padrão de net.ts (sem importar de lá para não criar ciclo de módulos)
 const defaultServerUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -12,7 +12,7 @@ export interface PublicProfile {
   kills: number; deaths: number; assists: number; hs: number; mvps: number; adr: number;
   created: number; history: MatchRow[];
 }
-export interface Profile extends PublicProfile { points: number; owned: string[]; equip: Partial<Record<WeaponId, string>>; cooldown: number }
+export interface Profile extends PublicProfile { points: number; inv: Inventory; cooldown: number }
 export interface LbRow { pos: number; name: string; rating: number; tier: string; matches: number; wins: number; kd: number }
 
 const KEY = 'ebrashot.account.v1';
@@ -83,11 +83,15 @@ export async function refresh(): Promise<Profile | null> {
 }
 export const leaderboard = () => api<{ top: LbRow[] }>('GET', '/api/leaderboard').then((r) => r.top);
 export const publicProfile = (name: string) => api<PublicProfile>('GET', `/api/profile/${encodeURIComponent(name)}`);
-export const buySkinOnline = (skin: string) => api<Profile>('POST', '/api/skins/buy', { skin }).then(setProfile);
-export const equipSkinOnline = (weapon: WeaponId, skin: string) => api<Profile>('POST', '/api/skins/equip', { weapon, skin }).then(setProfile);
+/** Operação de inventário no servidor (buy, sell, equip, sticker, scrape, tradeup). Atualiza o perfil em cache. */
+export async function invApi<T = object>(op: string, body: object): Promise<T> {
+  const r = await api<T & { profile: Profile }>('POST', `/api/inv/${op}`, body);
+  setProfile(r.profile);
+  return r;
+}
 /** Credita pontos de uma partida contra bots (o servidor tem teto diário). */
-export async function claimOffline(points: number) {
-  const r = await api<{ got: number; left: number; profile: Profile }>('POST', '/api/claim-offline', { points });
+export async function claimOffline(points: number, kills?: Partial<Record<string, number>>) {
+  const r = await api<{ got: number; left: number; profile: Profile }>('POST', '/api/claim-offline', { points, kw: kills });
   setProfile(r.profile);
   return r;
 }

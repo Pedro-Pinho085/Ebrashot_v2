@@ -91,31 +91,80 @@ ok(reg.code === 200 && reg.j.token && reg.j.profile.points === 150, 'API registe
 const tk = reg.j.token;
 ok((await call('GET', '/api/me')).code === 401, 'API me sem token = 401');
 ok((await call('GET', '/api/me', undefined, tk)).j.name === 'Duda', 'API me');
-const buy = await call('POST', '/api/skins/buy', { skin: 'bogus' }, tk);
-ok(buy.code === 400, 'skin inválida');
+const buy = await call('POST', '/api/inv/buy', { def: 'bogus' }, tk);
+ok(buy.code === 400, 'item inválido');
 const { SKINS } = await import('../src/shared/skins');
 const cheap = SKINS.filter((s) => s.price <= 150).sort((a, b) => a.price - b.price)[0];
-const bought = await call('POST', '/api/skins/buy', { skin: cheap.id }, tk);
-ok(bought.code === 200 && bought.j.owned.includes(cheap.id) && bought.j.points === 150 - cheap.price, `compra skin ${cheap.id}`);
-ok((await call('POST', '/api/skins/buy', { skin: cheap.id }, tk)).code === 400, 'não compra 2x');
+const bought = await call('POST', '/api/inv/buy', { def: cheap.id }, tk);
+const bit = bought.j.item;
+ok(bought.code === 200 && bit?.d === cheap.id && typeof bit.w === 'number' && typeof bit.s === 'number' && bought.j.profile.points === 150 - cheap.price, `compra ${cheap.id} (desgaste ${bit?.w}, padrão ${bit?.s})`);
 const exp = SKINS.find((s) => s.price > 1000)!;
-ok((await call('POST', '/api/skins/buy', { skin: exp.id }, tk)).j.error === 'Pontos insuficientes', 'sem pontos');
-ok((await call('POST', '/api/skins/equip', { weapon: 'ak', skin: exp.id }, tk)).code === 400, 'não equipa skin que não tem');
-const wpn = Object.keys((await import('../src/shared/weapons')).WEAPONS)[0];
-const eq = await call('POST', '/api/skins/equip', { weapon: wpn, skin: cheap.id }, tk);
-ok(eq.code === 200 && eq.j.equip[wpn] === cheap.id, 'equipa');
+ok((await call('POST', '/api/inv/buy', { def: exp.id }, tk)).j.error === 'Pontos insuficientes', 'sem pontos');
+ok((await call('POST', '/api/inv/equip', { slot: 'ak47', uid: 'naoexiste' }, tk)).code === 400, 'não equipa item que não tem');
+ok((await call('POST', '/api/inv/equip', { slot: 'knife', uid: bit.u }, tk)).code === 400, 'pintura não vai na faca');
+const eq = await call('POST', '/api/inv/equip', { slot: 'ak47', uid: bit.u }, tk);
+ok(eq.code === 200 && eq.j.profile.inv.loadout.w.ak47 === bit.u, 'equipa na AK');
+const eq2 = await call('POST', '/api/inv/equip', { slot: 'm4a1', uid: bit.u }, tk);
+ok(eq2.j.profile.inv.loadout.w.m4a1 === bit.u && !eq2.j.profile.inv.loadout.w.ak47, 'um item, uma arma');
+const sold = await call('POST', '/api/inv/sell', { uid: bit.u }, tk);
+ok(sold.code === 200 && sold.j.gain > 0 && !sold.j.profile.inv.items.length && !sold.j.profile.inv.loadout.w.m4a1, `vende e desequipa (+${sold.j.gain})`);
 const cl1 = await call('POST', '/api/claim-offline', { points: 250 }, tk);
 const cl2 = await call('POST', '/api/claim-offline', { points: 250 }, tk);
 ok(cl1.j.got === 250 && cl2.j.got === 50 && cl2.j.left === 0, `teto diário offline ${cl1.j.got}+${cl2.j.got}`);
 ok((await call('GET', '/api/leaderboard')).j.top.length >= 1, 'API leaderboard');
 const prof = await call('GET', '/api/profile/gui');
-ok(prof.code === 200 && prof.j.name === 'Gui' && prof.j.points === undefined && prof.j.owned === undefined, 'perfil público sem carteira');
+ok(prof.code === 200 && prof.j.name === 'Gui' && prof.j.points === undefined && prof.j.inv === undefined, 'perfil público sem carteira');
 ok((await call('GET', '/api/profile/naoexiste')).code === 404, 'perfil 404');
 let limitedHit = false;
 for (let i = 0; i < 15; i++) if ((await call('POST', '/api/login', { name: 'x', password: 'y' })).code === 429) limitedHit = true;
 ok(limitedHit, 'limite de tentativas de login');
 ok((await call('POST', '/api/logout', {}, tk)).code === 200 && (await call('GET', '/api/me', undefined, tk)).code === 401, 'API logout');
 srv.close();
+
+// ---- migração de contas antigas (owned/equip) e regras do inventário
+{
+  const { writeFileSync } = await import('node:fs');
+  const mdir = mkdtempSync(join(tmpdir(), 'acc-mig-'));
+  const old = { ...JSON.parse(JSON.stringify(r1.a)), key: 'velho', name: 'Velho', tokens: [], owned: ['tigre', 'areia'], equip: { ak47: 'tigre' } };
+  delete old.inv;
+  writeFileSync(join(mdir, 'accounts.json'), JSON.stringify([old]));
+  await A.initAccounts({ dir: mdir });
+  const reg2 = await A.register('Novo1', 'segredo1');
+  const migrated = A.accountNameTaken('velho');
+  ok(migrated && typeof reg2 !== 'string', 'conta antiga carrega');
+  const I = await import('../src/shared/items');
+  const lst = (await A.login('Velho', 'segredo1')) as any;
+  const inv = lst.a?.inv;
+  ok(inv && inv.items.length === 2 && inv.items.every((x: any) => x.w <= 0.06) && inv.items.find((x: any) => x.u === inv.loadout.w.ak47)?.d === 'tigre', 'skins antigas viram itens (equipada continua na AK)');
+  ok(!('owned' in lst.a) && !('equip' in lst.a), 'campos antigos removidos');
+  // contrato de troca
+  let seed = 1; const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const tv = I.emptyInventory();
+  const t0 = SKINS.filter((x) => x.tier === 0);
+  for (let k = 0; k < 10; k++) tv.items.push({ ...I.makeItem(t0[k % t0.length].id, rng, true)!, w: 0.1 });
+  const extra = I.makeItem(SKINS.find((x) => x.tier === 1)!.id, rng)!; tv.items.push(extra);
+  ok(typeof I.invTradeUp(tv, tv.items.slice(0, 9).map((x) => x.u), rng) === 'string', 'contrato exige 10');
+  ok(typeof I.invTradeUp(tv, [...tv.items.slice(0, 9), extra].map((x) => x.u), rng) === 'string', 'contrato exige mesma raridade');
+  const out = I.invTradeUp(tv, tv.items.slice(0, 10).map((x) => x.u), rng);
+  ok(typeof out !== 'string' && SKINS.find((x) => x.id === out.d)!.tier === 1 && out.c === 0 && tv.items.length === 2, 'contrato: 10 comuns com Contador → 1 incomum com Contador');
+  // adesivos
+  const st = I.makeItem('s-' + I.STICKERS[0].id.slice(2), rng)!; tv.items.push(st);
+  const gun = tv.items.find((x) => I.kindOf(x.d) === 'paint')!;
+  ok(I.invApplySticker(tv, gun.u, st.u, 2) === null && gun.st![2] === I.STICKERS[0].id && !tv.items.includes(st), 'adesivo colado e consumido');
+  ok(I.invScrape(tv, gun.u, 2) === null && gun.st![2] === '', 'raspar remove');
+  // spec de rede
+  const sp = I.specOfItem({ ...gun, c: 42, st: ['', I.STICKERS[1].id, '', ''] });
+  const ps = I.parseSpec(sp)!;
+  ok(ps.paint?.id === gun.d && ps.count === 42 && ps.stickers[1] === I.STICKERS[1].id && Math.abs(ps.wear - gun.w!) < 0.001, `spec ida e volta (${sp})`);
+  ok(I.sanitizeSpec('k-karambit/tigre@0.2@5#3') === 'k-karambit/tigre@0.200@5#3' && I.sanitizeSpec('<script>') === '' && I.sanitizeSpec('k-naoexiste') === '', 'spec de convidado é saneado');
+  const lv = I.emptyInventory();
+  const kn = I.makeItem('k-karambit', rng, true)!; lv.items.push(kn); I.invEquip(lv, 'knife', kn.u);
+  ok(I.loadoutSpecs(lv).knife.startsWith('k-karambit'), 'faca equipada vai no loadout');
+  I.invAddKills(lv, { knife: 2 });
+  ok(kn.c === 2, 'contador da faca');
+  const bad = I.sanitizeInventory({ items: [{ u: 'ok12', d: 'tigre', w: 7, s: -3 }, { u: 'x', d: 'tigre' }, { u: 'zz99', d: 'lixo' }], loadout: { w: { ak47: 'ok12', knife: 'ok12' } } });
+  ok(bad.items.length === 1 && bad.items[0].w === 1 && bad.items[0].s === 0 && bad.loadout.w.ak47 === 'ok12', 'inventário saneado (limites, ids inválidos)');
+}
 
 // ---- WebSocket: partida ranqueada de verdade no servidor
 const { attachGameServer, _roomsForTest } = await import('../server/rooms');
@@ -162,11 +211,20 @@ a1.c.ws.send(JSON.stringify({ t: 'pref', skins: { ak47: SKINS[SKINS.length - 1].
 await new Promise((r) => setTimeout(r, 150));
 ok(!pA.skins?.ak47, 'skin não comprada é ignorada para conta');
 ok(room.isRated(), 'sala com contas nos dois times é ranqueada');
+// contador: Ana tem uma AK com Contador equipada e faz 3 abates com ela
+const anaA = A.accountByToken(tA)!;
+anaA.inv.items.push({ u: 'ctrak47x', d: SKINS[0].id, w: 0.1, s: 5, c: 7, st: ['', '', '', ''] });
+anaA.inv.loadout.w.ak47 = 'ctrak47x';
+a1.c.ws.send(JSON.stringify({ t: 'pref', skins: {} }));
+await new Promise((r) => setTimeout(r, 150));
+ok(pA.skins?.ak47?.startsWith(SKINS[0].id + '@') && pA.skins.ak47.includes('#7'), `spec da conta vai para a partida (${pA.skins?.ak47})`);
+pA.killsBy = { ak47: 3 };
 room.match.phase = 'over';
 room.match.broadcast({ e: 'matchEnd', win: 'T', stats: room.match.matchStats(), hist: [] });
 const accA = await a1.c.wait((x) => x.t === 'account'), accB = await b1.c.wait((x) => x.t === 'account');
 ok(accA.ranked && accA.delta === 24 && accB.delta === -24 && accA.rating === 1024, `fim de partida: Elo ${accA.delta}/${accB.delta}`);
 ok(accA.pts >= 70 && accA.points === 150 + accA.pts, `pontos creditados (${accA.pts})`);
+ok(anaA.inv.items.find((x) => x.u === 'ctrak47x')?.c === 10, 'contador soma os abates da partida (7 + 3)');
 a1.c.ws.close(); b1.c.ws.close();
 
 // abandono: sai no meio, a vaga expira (60 s) e leva punição

@@ -6,11 +6,16 @@ import { openHudEditor } from './hud/hudEditor';
 import { isTouch, requestGyroPermission } from './input/input';
 import { type Action, BIND_GROUPS, keyLabel, resolveBinds } from './input/binds';
 import { MenuScene } from './menuScene';
-import { buySkin, equipSkin, loadWallet } from './skinStore';
+import { loadWallet, walletBuy, walletEquip, walletScrape, walletSell, walletSpecs, walletSticker, walletTradeUp } from './skinStore';
+import { emblemDataURL } from './render/decals';
 import * as Acc from './account';
 import { canLockKeys, enterGameFullscreen, exitGameFullscreen, guardUnload } from './keyGuard';
 import { tierColor } from '../shared/ranks';
-import { SKINS, SKIN_TIERS, skinById } from '../shared/skins';
+import { RARITY_COLORS, RARITY_NAMES, SKINS, skinById } from '../shared/skins';
+import {
+  COUNTER_MULT, type EquipSlot, GLOVES, GRAFFITI, type Item, type ItemKind, KNIVES, MUSIC, STICKERS, TRADE_UP_N,
+  itemName, itemValue, kindOf, paintSpec, priceOf, rarityOf, specOfItem, stickerById,
+} from '../shared/items';
 import {
   type Connection, SquadSession, WsConnection, defaultServerUrl, listRooms, loadRejoin, normalizeSquadCode, saveRejoin, squadInviteUrl,
 } from './net';
@@ -36,7 +41,7 @@ const app = document.getElementById('app')!;
 const menu = document.getElementById('menu')!;
 
 const TITLES: Record<string, string> = {
-  'scr-main': 'Início', 'scr-skins': 'Skins', 'scr-account': 'Conta & Ranking', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
+  'scr-main': 'Início', 'scr-skins': 'Inventário', 'scr-account': 'Conta & Ranking', 'scr-play': 'Jogar', 'scr-squad': 'Squad', 'scr-crosshair': 'Mira', 'scr-settings': 'Configurações', 'scr-loading': '',
 };
 let current = 'scr-main';
 let xhBack = 'scr-main';
@@ -88,7 +93,7 @@ function syncScene() {
 function applyAgent() {
   const team = settings.menuTeam;
   if (!AGENT_WEAPONS[team].includes(settings.menuWeapon)) settings.menuWeapon = SWAP[settings.menuWeapon] ?? AGENT_WEAPONS[team][0];
-  menuScene?.setLook(team, settings.menuWeapon, skinPreview ?? wallet.equip[settings.menuWeapon] ?? '');
+  menuScene?.setLook(team, settings.menuWeapon, skinPreview ?? equippedSpec(settings.menuWeapon));
   renderSkins();
   menu.querySelectorAll<HTMLElement>('[data-agent]').forEach((b) => b.classList.toggle('on', b.dataset.agent === team));
   const wn = menu.querySelector('.ag-wname');
@@ -98,36 +103,164 @@ function applyAgent() {
   menu.querySelector('.agent')?.setAttribute('data-team', team);
 }
 
-// ----------------------------------------------------------- skins
+// ----------------------------------------------------------- inventário (loja, itens, contrato de troca)
 let wallet = loadWallet();
-/** skin que o jogador está só olhando no personagem (ainda não comprou/equipou) */
+/** spec que o jogador está só olhando no personagem (ainda não comprou/equipou) */
 let skinPreview: string | null = null;
+let invTab: 'shop' | 'inv' | 'trade' = 'shop';
+let invCat: ItemKind = 'paint';
+let invSel = '';
+let withCounter = false;
+const tradePick = new Set<string>();
 const hex6 = (n: number) => '#' + n.toString(16).padStart(6, '0');
+const CATS: [ItemKind, string][] = [['paint', 'Pinturas'], ['knife', 'Facas'], ['glove', 'Luvas'], ['sticker', 'Adesivos'], ['graffiti', 'Grafites'], ['music', 'Música']];
+
+/** spec equipado na arma do personagem do menu */
+function equippedSpec(w: WeaponId): string {
+  const s = walletSpecs(wallet);
+  return w === 'knife' ? s.knife : s.skins[w] ?? '';
+}
+
+function swatch(it: { d: string; f?: string }): string {
+  const k = kindOf(it.d);
+  const paint = k === 'paint' ? skinById(it.d) : it.f ? skinById(it.f) : undefined;
+  if (k === 'sticker' || k === 'graffiti') return `<i class="sk-sw img" style="background-image:url(${emblemDataURL(it.d, 64)})"></i>`;
+  if (k === 'music') return '<i class="sk-sw ic">♪</i>';
+  if (!paint) return `<i class="sk-sw ic">${k === 'knife' ? '★' : '✋'}</i>`;
+  const bg = paint.c.length > 1 ? `linear-gradient(135deg, ${paint.c.map((c, i) => `${hex6(c)} ${Math.round((i / paint.c.length) * 100)}% ${Math.round(((i + 1) / paint.c.length) * 100)}%`).join(', ')})` : hex6(paint.c[0]);
+  return `<i class="sk-sw${k === 'knife' || k === 'glove' ? ' ic' : ''}" style="background:${bg}">${k === 'knife' ? '★' : k === 'glove' ? '✋' : ''}</i>`;
+}
+
+function shopDefs(cat: ItemKind): { d: string; name: string; rar: number }[] {
+  if (cat === 'paint') return SKINS.map((s) => ({ d: s.id, name: s.name, rar: s.tier }));
+  if (cat === 'knife') return KNIVES.map((k) => ({ d: k.id, name: '★ ' + k.name, rar: 6 }));
+  if (cat === 'glove') return GLOVES.map((g) => ({ d: g.id, name: '★ Luvas ' + g.name, rar: 6 }));
+  if (cat === 'sticker') return STICKERS.map((s) => ({ d: s.id, name: s.name + (s.fin ? ` (${['', 'Holo', 'Brilhante', 'Dourado'][s.fin]})` : ''), rar: 1 + s.fin }));
+  if (cat === 'graffiti') return GRAFFITI.map((g) => ({ d: g.id, name: g.name, rar: 1 }));
+  return MUSIC.map((m) => ({ d: m.id, name: m.name, rar: 2 }));
+}
+
+const isPaintable = (w: WeaponId) => WEAPONS[w].slot <= 1 && WEAPONS[w].cls !== 'shield';
+function slotOf(it: Item): EquipSlot | null {
+  const k = kindOf(it.d);
+  if (k === 'paint') return isPaintable(settings.menuWeapon) ? settings.menuWeapon : null;
+  if (k === 'knife') return 'knife';
+  if (k === 'glove') return 'gloves';
+  if (k === 'music') return 'music';
+  if (k === 'graffiti') return 'graffiti';
+  return null;
+}
+function isEquipped(it: Item): string {
+  const l = wallet.inv.loadout;
+  const w = Object.entries(l.w).find(([, u]) => u === it.u)?.[0] as WeaponId | undefined;
+  if (w) return WEAPONS[w].name;
+  if (l.knife === it.u) return 'Faca';
+  if (l.gloves === it.u) return 'Luvas';
+  if (l.music === it.u || l.graffiti === it.u) return 'Em uso';
+  return '';
+}
 
 function renderSkins() {
   const grid = menu.querySelector('.sk-grid');
   if (!grid) return;
   wallet = loadWallet(); // pode ter mudado no fim de uma partida
   const w = settings.menuWeapon;
-  const firearm = WEAPONS[w].slot <= 1;
   (menu.querySelector('.sk-pts') as HTMLElement).textContent = `${wallet.points} pts`;
   const note = menu.querySelector('.sk-where');
-  if (note) note.textContent = Acc.account() ? `Pontos e skins salvos na conta ${Acc.account()!.name}.` : 'Sem conta, os pontos ficam só neste navegador: entre em "Conta" para guardar no servidor.';
+  if (note) note.textContent = Acc.account() ? `Pontos e itens salvos na conta ${Acc.account()!.name}.` : 'Sem conta, pontos e itens ficam só neste navegador: entre em "Conta" para guardar no servidor.';
   (menu.querySelector('.sk-wname') as HTMLElement).textContent = WEAPONS[w].name;
-  const eq = wallet.equip[w] ?? '';
-  if (!firearm) { grid.innerHTML = '<p class="sk-note">Skins valem para armas de fogo. Escolha outra arma.</p>'; return; }
-  const def = `<div class="sk-card ${!eq ? 'eq' : ''} ${skinPreview === null && !eq ? 'pv' : ''}" data-skin=""><i class="sk-sw" style="background:#3a3d42"></i>
-    <div class="sk-info"><b>Padrão</b><small>Sem skin</small></div>${eq ? '<button type="button" class="ghost" data-act="unequip">Usar</button>' : '<span class="sk-tag">Em uso</span>'}</div>`;
-  grid.innerHTML = def + SKINS.map((k) => {
-    const owned = wallet.owned.includes(k.id);
-    const sw = k.c.length > 1 ? `linear-gradient(135deg, ${k.c.map((c, i) => `${hex6(c)} ${Math.round((i / k.c.length) * 100)}% ${Math.round(((i + 1) / k.c.length) * 100)}%`).join(', ')})` : hex6(k.c[0]);
-    const btn = eq === k.id ? '<span class="sk-tag">Em uso</span>'
-      : owned ? '<button type="button" class="ghost" data-act="equip">Equipar</button>'
-      : `<button type="button" class="${wallet.points >= k.price ? 'primary' : 'ghost poor'}" data-act="buy">${k.price} pts</button>`;
-    return `<div class="sk-card t${k.tier} ${eq === k.id ? 'eq' : ''} ${skinPreview === k.id ? 'pv' : ''}" data-skin="${k.id}" title="Clique para ver no personagem">
-      <i class="sk-sw" style="background:${sw}"></i>
-      <div class="sk-info"><b>${esc(k.name)}</b><small>${SKIN_TIERS[k.tier]}${owned ? ' · sua' : ''}</small></div>${btn}</div>`;
+  menu.querySelectorAll<HTMLElement>('[data-itab]').forEach((b) => b.classList.toggle('on', b.dataset.itab === invTab));
+  const cats = menu.querySelector('.sk-cats') as HTMLElement;
+  cats.style.display = invTab === 'trade' ? 'none' : '';
+  cats.innerHTML = CATS.map(([c, n]) => `<button type="button" class="chip ${invCat === c ? 'on' : ''}" data-icat="${c}">${n}</button>`).join('')
+    + (invTab === 'shop' && (invCat === 'paint' || invCat === 'knife') ? `<label class="sk-ctr"><input type="checkbox" ${withCounter ? 'checked' : ''} data-ctr> Contador (×${COUNTER_MULT})</label>` : '');
+  if (invTab === 'shop') grid.innerHTML = shopHtml();
+  else if (invTab === 'inv') grid.innerHTML = invHtml();
+  else grid.innerHTML = tradeHtml();
+}
+
+function shopHtml(): string {
+  const hint = invCat === 'paint' ? `<p class="sk-note">Compra sorteia desgaste (0 a 1) e semente do padrão. Equipa na arma escolhida acima.</p>`
+    : invCat === 'knife' ? '<p class="sk-note">Toda faca vem com acabamento sorteado (ou lisa). Clique para ver no personagem.</p>'
+    : invCat === 'glove' ? '<p class="sk-note">Luvas aparecem nas mãos em primeira pessoa. Acabamento e desgaste sorteados.</p>'
+    : invCat === 'sticker' ? '<p class="sk-note">Cole até 4 adesivos por pintura na aba Inventário. Raspar destrói o adesivo.</p>'
+    : invCat === 'graffiti' ? '<p class="sk-note">Equipe e aperte T na partida para pichar a parede (1 a cada 20 s).</p>'
+    : '<p class="sk-note">O kit troca a vinheta de início de round e toca quando você é MVP.</p>';
+  return hint + shopDefs(invCat).map((x) => {
+    const price = priceOf(x.d, withCounter && (invCat === 'paint' || invCat === 'knife'));
+    const pv = invCat === 'paint' ? paintSpec(x.d, 0.05, 0) : invCat === 'knife' ? x.d : '';
+    const ownedUnique = (invCat === 'music' || invCat === 'graffiti') && wallet.inv.items.some((i) => i.d === x.d);
+    const btn = ownedUnique ? '<span class="sk-tag">Seu</span>' : price === 0 ? '<button type="button" class="ghost" data-act="buy">Grátis</button>'
+      : `<button type="button" class="${wallet.points >= price ? 'primary' : 'ghost poor'}" data-act="buy">${price} pts</button>`;
+    return `<div class="sk-card" style="--rc:${RARITY_COLORS[x.rar]}" data-def="${x.d}" ${pv ? `data-pv="${esc(pv)}"` : ''}>${swatch({ d: x.d })}
+      <div class="sk-info"><b>${esc(x.name)}</b><small>${RARITY_NAMES[x.rar]}</small></div>${btn}</div>`;
   }).join('');
+}
+
+function itemSub(it: Item): string {
+  const parts: string[] = [];
+  if (it.w !== undefined && (kindOf(it.d) === 'paint' || it.f || kindOf(it.d) === 'glove')) parts.push(`${it.w.toFixed(4)}`);
+  if (it.s !== undefined) parts.push(`padrão ${it.s}`);
+  if (it.c !== undefined) parts.push(`<span class="ctr">${it.c} abates</span>`);
+  return parts.join(' · ');
+}
+
+function invHtml(): string {
+  const list = wallet.inv.items.filter((it) => kindOf(it.d) === invCat).reverse();
+  if (!list.length) return '<p class="sk-note">Nada aqui ainda. Compre na Loja.</p>';
+  const stickers = wallet.inv.items.filter((it) => kindOf(it.d) === 'sticker');
+  return list.map((it) => {
+    const eq = isEquipped(it), slot = slotOf(it);
+    const sel = invSel === it.u;
+    const spec = specOfItem(it);
+    const pv = kindOf(it.d) === 'paint' || kindOf(it.d) === 'knife' ? `data-pv="${esc(spec)}"` : '';
+    const btns = [
+      slot ? (eq && (kindOf(it.d) !== 'paint' || wallet.inv.loadout.w[settings.menuWeapon] === it.u)
+        ? '<button type="button" class="ghost" data-act="unequip">Tirar</button>'
+        : `<button type="button" class="primary" data-act="equip">${kindOf(it.d) === 'paint' ? 'Usar na ' + esc(WEAPONS[settings.menuWeapon].name) : 'Equipar'}</button>`) : '',
+      `<button type="button" class="ghost" data-act="sell" title="Vende por ${itemValue(it)} pts">Vender ${itemValue(it)}</button>`,
+    ].join('');
+    let extra = '';
+    if (sel && kindOf(it.d) === 'paint') {
+      const st = it.st ?? ['', '', '', ''];
+      extra = `<div class="sk-stk">${[0, 1, 2, 3].map((i) => st[i]
+        ? `<span class="slot full" title="${esc(stickerById(st[i])?.name ?? '')}"><img src="${emblemDataURL(st[i], 48)}" alt=""><button type="button" class="ghost" data-act="scrape" data-pos="${i}">Raspar</button></span>`
+        : `<span class="slot"><select data-stk="${i}"><option value="">+ adesivo</option>${stickers.map((s) => `<option value="${s.u}">${esc(itemName(s).replace('Adesivo | ', ''))}</option>`).join('')}</select></span>`).join('')}</div>`;
+    }
+    return `<div class="sk-card it ${eq ? 'eq' : ''} ${sel ? 'pv' : ''}" style="--rc:${RARITY_COLORS[rarityOf(it)]}" data-uid="${it.u}" ${pv}>${swatch(it)}
+      <div class="sk-info"><b>${esc(itemName(it))}</b><small>${itemSub(it)}${eq ? ` · <span class="eqn">${esc(eq)}</span>` : ''}</small></div><div class="sk-btns">${btns}</div>${extra}</div>`;
+  }).join('');
+}
+
+function tradeHtml(): string {
+  const paints = wallet.inv.items.filter((it) => kindOf(it.d) === 'paint');
+  for (const u of [...tradePick]) if (!paints.some((p) => p.u === u)) tradePick.delete(u);
+  const picked = paints.filter((p) => tradePick.has(p.u));
+  const tier = picked.length ? skinById(picked[0].d)!.tier : -1;
+  const ready = picked.length === TRADE_UP_N;
+  const head = `<p class="sk-note">Contrato de troca: junte ${TRADE_UP_N} pinturas da mesma raridade (até ${RARITY_NAMES[4]}) e receba 1 da raridade seguinte. O desgaste do resultado segue a média das 10; com Contador em todas, o resultado também tem. Itens equipados saem da arma.</p>
+    <div class="sk-trade"><b>${picked.length}/${TRADE_UP_N}</b>${tier >= 0 ? ` <span style="color:${RARITY_COLORS[Math.max(0, tier)]}">${RARITY_NAMES[Math.max(0, tier)]} → ${RARITY_NAMES[tier + 1] ?? '—'}</span>` : ''}
+    <button type="button" class="${ready ? 'primary' : 'ghost poor'}" data-act="trade" ${ready ? '' : 'disabled'}>Assinar contrato</button></div>`;
+  const list = paints.filter((p) => skinById(p.d)!.tier < 5).sort((a, b) => skinById(a.d)!.tier - skinById(b.d)!.tier);
+  if (!list.length) return head + '<p class="sk-note">Você não tem pinturas que entrem no contrato.</p>';
+  return head + list.map((it) => {
+    const t = skinById(it.d)!.tier, on = tradePick.has(it.u);
+    const blocked = !on && (tier >= 0 && t !== tier || picked.length >= TRADE_UP_N);
+    return `<div class="sk-card it ${on ? 'pv' : ''} ${blocked ? 'off' : ''}" style="--rc:${RARITY_COLORS[t]}" data-tuid="${it.u}">${swatch(it)}
+      <div class="sk-info"><b>${esc(itemName(it))}</b><small>${RARITY_NAMES[t]} · ${itemSub(it)}</small></div><span class="sk-tag">${on ? '✓' : ''}</span></div>`;
+  }).join('');
+}
+
+function invMsg(text: string, bad = false) {
+  const el = menu.querySelector('.sk-msg') as HTMLElement | null;
+  if (!el) return;
+  el.textContent = text; el.classList.toggle('bad', bad); el.classList.add('on');
+  window.clearTimeout(Number(el.dataset.t)); el.dataset.t = String(window.setTimeout(() => el.classList.remove('on'), 3500));
+}
+async function invRun(fn: () => Promise<unknown>, okSound: 'buy' | 'click' = 'click') {
+  try { await fn(); audio.ui(okSound); } catch (e) { audio.ui('deny'); invMsg((e as Error).message, true); }
+  skinPreview = null;
+  applyAgent();
 }
 
 function esc(s: string) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!); }
@@ -181,7 +314,7 @@ menu.innerHTML = `
   <button class="tn-play" data-go="scr-play"><b>▶</b> JOGAR</button>
   <nav class="tn-tabs">
     <button data-go="scr-main"><b>⌂</b><span>Início</span></button>
-    <button data-go="scr-skins"><b>◆</b><span>Skins</span></button>
+    <button data-go="scr-skins"><b>◆</b><span>Inventário</span></button>
     <button data-go="scr-account"><b>★</b><span>Conta</span></button>
     <button data-go="scr-crosshair"><b>⌖</b><span>Mira</span></button>
     <button data-go="hud"><b>✥</b><span>HUD</span></button>
@@ -230,10 +363,13 @@ menu.innerHTML = `
 
 <section class="screen" id="scr-skins">
   <div class="skins">
-    <div class="sk-head"><div><small>Loja de skins</small><b>Acabamentos de arma</b></div><span class="sk-pts"></span></div>
+    <div class="sk-head"><div><small>Cosméticos</small><b>Inventário</b></div><span class="sk-pts"></span></div>
+    <div class="sk-tabs"><button type="button" class="chip" data-itab="shop">Loja</button><button type="button" class="chip" data-itab="inv">Meus itens</button><button type="button" class="chip" data-itab="trade">Contrato de troca</button></div>
     <div class="sk-weapon"><button type="button" class="ghost sk-prev" title="Arma anterior">◀</button><span class="sk-wname"></span><button type="button" class="ghost sk-next" title="Próxima arma">▶</button></div>
+    <div class="sk-cats"></div>
     <div class="sk-grid"></div>
-    <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Skins são só visuais e aparecem para os outros jogadores online. <span class="sk-where"></span></p>
+    <div class="sk-msg"></div>
+    <p class="sk-note">Ganhe pontos jogando: 20 por partida, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata. Contra bots rende 70%. Tudo é só visual e aparece para os outros jogadores online. <span class="sk-where"></span></p>
   </div>
 </section>
 <section class="screen" id="scr-account">
@@ -485,31 +621,78 @@ const cycleAgentWeapon = (dir: number) => {
 (menu.querySelector('.ag-prev') as HTMLButtonElement).onclick = () => cycleAgentWeapon(-1);
 (menu.querySelector('.sk-prev') as HTMLButtonElement).onclick = () => { skinPreview = null; cycleAgentWeapon(-1); };
 (menu.querySelector('.sk-next') as HTMLButtonElement).onclick = () => { skinPreview = null; cycleAgentWeapon(1); };
-menu.querySelector('.sk-grid')!.addEventListener('click', (e) => {
-  const card = (e.target as HTMLElement).closest('[data-skin]') as HTMLElement | null;
+menu.querySelector('.skins')!.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const tab = t.closest('[data-itab]') as HTMLElement | null;
+  if (tab) { invTab = tab.dataset.itab as typeof invTab; invSel = ''; skinPreview = null; audio.ui('click'); applyAgent(); return; }
+  const cat = t.closest('[data-icat]') as HTMLElement | null;
+  if (cat) {
+    invCat = cat.dataset.icat as ItemKind; invSel = ''; skinPreview = null;
+    // pintura precisa de uma arma de fogo na mão do personagem; faca mostra a faca
+    if (invCat === 'paint' && !isPaintable(settings.menuWeapon)) settings.menuWeapon = AGENT_WEAPONS[settings.menuTeam][0];
+    if (invCat === 'knife') settings.menuWeapon = 'knife';
+    audio.ui('click'); applyAgent(); return;
+  }
+  if (t.closest('select, label')) return;
+  const card = t.closest('.sk-card') as HTMLElement | null;
+  const act = (t.closest('[data-act]') as HTMLElement | null)?.dataset.act;
+  if (act === 'trade') { const ids = [...tradePick]; void invRun(async () => { const it = await walletTradeUp(wallet, ids); tradePick.clear(); invMsg(`Contrato assinado: ${itemName(it)}`); }, 'buy'); return; }
   if (!card) return;
-  const id = card.dataset.skin!;
-  const act = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
+  const def = card.dataset.def, uid = card.dataset.uid, tuid = card.dataset.tuid;
   const w = settings.menuWeapon;
-  if (act && Acc.account()) {
-    // com conta, compra e equipa no servidor
-    const op = act.dataset.act;
-    const run = op === 'buy' ? Acc.buySkinOnline(id).then(() => Acc.equipSkinOnline(w, id)) : Acc.equipSkinOnline(w, op === 'unequip' ? '' : id);
-    run.then(() => { audio.ui(op === 'buy' ? 'buy' : 'click'); skinPreview = null; applyAgent(); })
-      .catch((err: Error) => { audio.ui('deny'); alert(err.message); });
+  if (tuid) { if (tradePick.has(tuid)) tradePick.delete(tuid); else if (!card.classList.contains('off')) tradePick.add(tuid); audio.ui('click'); renderSkins(); return; }
+  if (def && act === 'buy') {
+    if (kindOf(def) === 'paint' && !isPaintable(w)) settings.menuWeapon = AGENT_WEAPONS[settings.menuTeam][0];
+    const gun = settings.menuWeapon;
+    void invRun(async () => {
+      const it = await walletBuy(wallet, def, withCounter && (invCat === 'paint' || invCat === 'knife'));
+      const slot = slotOf(it);
+      if (slot) await walletEquip(wallet, slot, it.u);
+      if (kindOf(it.d) === 'knife') settings.menuWeapon = 'knife';
+      invMsg(`Novo item: ${itemName(it, kindOf(it.d) === 'paint' ? gun : undefined)}${it.s !== undefined ? ` · padrão ${it.s}` : ''}`);
+    }, 'buy');
     return;
   }
-  if (act?.dataset.act === 'buy') {
-    const sk = skinById(id);
-    const err = sk ? buySkin(wallet, sk) : 'Skin inválida';
-    if (err) { audio.ui('deny'); alert(err); return; }
-    equipSkin(wallet, w, id);
-    audio.ui('buy');
-  } else if (act?.dataset.act === 'equip') { equipSkin(wallet, w, id); audio.ui('click'); }
-  else if (act?.dataset.act === 'unequip') { equipSkin(wallet, w, ''); audio.ui('click'); }
-  else { skinPreview = skinPreview === id ? null : id; audio.ui('click'); }
-  if (act) skinPreview = null;
+  if (uid) {
+    const it = wallet.inv.items.find((x) => x.u === uid);
+    if (!it) return;
+    if (act === 'equip' || act === 'unequip') {
+      const slot = slotOf(it);
+      if (!slot) { invMsg('Escolha uma arma de fogo acima para usar a pintura', true); return; }
+      if (kindOf(it.d) === 'knife') settings.menuWeapon = 'knife';
+      void invRun(() => walletEquip(wallet, slot, act === 'equip' ? uid : ''));
+      return;
+    }
+    if (act === 'sell') {
+      if (!confirm(`Vender ${itemName(it)} por ${itemValue(it)} pts?`)) return;
+      void invRun(async () => { const g = await walletSell(wallet, uid); invMsg(`+${g} pts`); }, 'buy');
+      return;
+    }
+    if (act === 'scrape') {
+      const pos = Number((t.closest('[data-act]') as HTMLElement).dataset.pos);
+      if (!confirm('Raspar o adesivo? Ele é destruído.')) return;
+      void invRun(() => walletScrape(wallet, uid, pos));
+      return;
+    }
+    invSel = invSel === uid ? '' : uid;
+  }
+  // clique no card: mostra no personagem
+  const pv = card.dataset.pv;
+  if (pv) {
+    if (pv.startsWith('k-')) settings.menuWeapon = 'knife';
+    else if (WEAPONS[w].slot > 1) settings.menuWeapon = AGENT_WEAPONS[settings.menuTeam][0];
+    skinPreview = skinPreview === pv && !uid ? null : pv;
+  }
+  audio.ui('click');
   applyAgent();
+});
+menu.querySelector('.skins')!.addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement | HTMLSelectElement;
+  if ((t as HTMLInputElement).dataset.ctr !== undefined && t instanceof HTMLInputElement) { withCounter = t.checked; renderSkins(); return; }
+  if (t instanceof HTMLSelectElement && t.dataset.stk !== undefined && t.value) {
+    const uid = (t.closest('[data-uid]') as HTMLElement).dataset.uid!;
+    void invRun(() => walletSticker(wallet, uid, t.value, Number(t.dataset.stk)));
+  }
 });
 (menu.querySelector('.ag-next') as HTMLButtonElement).onclick = () => cycleAgentWeapon(1);
 
@@ -555,7 +738,7 @@ function renderAccount() {
     return;
   }
   const cd = me.cooldown > 0 ? `<p class="acct-ban">Suspenso de ranqueadas por abandono: ${Math.ceil(me.cooldown / 60)} min</p>` : '';
-  acctMe.innerHTML = profileHtml(me, true) + cd + `<div class="acct-btns"><span class="sk-pts">${me.points} pts</span><button type="button" class="ghost" data-go="scr-skins">Loja de skins</button><button type="button" class="ghost" data-acct="logout">Sair</button></div>`;
+  acctMe.innerHTML = profileHtml(me, true) + cd + `<div class="acct-btns"><span class="sk-pts">${me.points} pts</span><button type="button" class="ghost" data-go="scr-skins">Inventário</button><button type="button" class="ghost" data-acct="logout">Sair</button></div>`;
 }
 
 async function renderLeaderboard() {

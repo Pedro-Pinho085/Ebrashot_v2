@@ -17,8 +17,10 @@ export interface PlayerNet {
   k: number; d: number; as: number; c4: boolean; sp: boolean; ping: number;
   /** pontos do Mata-mata */
   pts: number;
-  /** skin da arma na mão ('' = padrão) */
+  /** cosmético da arma na mão (spec do item, ver items.ts; '' = padrão) */
   sk: string;
+  /** luvas (spec) e kit de música equipados */
+  gl?: string; mu?: string;
   /** dano total causado na partida (ADR = dm / rounds) e MVPs */
   dm: number; mv: number;
   /** revelado pela granada de rastreio inimiga (o time de quem vê enxerga através das paredes) */
@@ -35,6 +37,8 @@ export interface MatchStat {
   id: number; n: string; tm: Team; bot: boolean; k: number; d: number; a: number;
   /** dano médio por round, % de abates com headshot, MVPs, dano de utilitários, inimigos cegados, primeiros abates */
   adr: number; hs: number; mvp: number; ud: number; ef: number; fk: number; pts: number;
+  /** abates por arma (contadores dos itens) */
+  kw?: Partial<Record<WeaponId, number>>;
 }
 
 export type VoteKind = 'kick' | 'timeout' | 'surrender';
@@ -114,6 +118,8 @@ export type GameEvent =
   | { e: 'chat'; id: number; n: string; tm: Team; text: string; team: boolean; dead: boolean }
   /** marcação no mapa (ping) de um aliado */
   | { e: 'mark'; id: number; p: V3; loc: string }
+  /** grafite: ponto na parede, normal da superfície e direção de quem pichou */
+  | { e: 'spray'; id: number; g: string; p: V3; n: V3; yaw: number }
   /** comando de rádio (índice em RADIO) */
   | { e: 'radio'; id: number; i: number; loc: string }
   /** votação do time em andamento (vai para o time a cada voto) */
@@ -214,7 +220,9 @@ export type ClientMsg =
   /** Retomada: escolhe a carta i */
   | { t: 'card'; i: number }
   /** preferências: armas aleatórias no Mata-mata e skins equipadas */
-  | { t: 'pref'; dmRandom?: boolean; skins?: Record<string, string> }
+  | { t: 'pref'; dmRandom?: boolean; skins?: Record<string, string>; knife?: string; gloves?: string; music?: string; graffiti?: string }
+  /** grafite na parede em frente */
+  | { t: 'spray' }
   | { t: 'team'; team: Team }
   | { t: 'ping'; ts: number; rtt?: number }
   /** team: só para o próprio time (na partida) */

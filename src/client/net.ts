@@ -7,7 +7,7 @@ import type { ClientMsg, PublicRoomInfo, ServerMsg, Snapshot, SquadConfig, Squad
 import type { BuyItemId } from '../shared/weapons';
 import { authToken } from './account';
 
-export interface Prefs { dmRandom: boolean; skins: Record<string, string> }
+export interface Prefs { dmRandom: boolean; skins: Record<string, string>; knife?: string; gloves?: string; music?: string; graffiti?: string }
 
 export interface Connection {
   offline: boolean;
@@ -37,6 +37,8 @@ export interface Connection {
   chat(text: string, team: boolean): void;
   /** Marca um ponto no mapa para os aliados. */
   mark(p: V3): void;
+  /** grafite na parede em frente */
+  spray(): void;
   /** Comando de rádio. */
   radio(i: number): void;
   /** Abre uma votação do time. */
@@ -310,9 +312,10 @@ export class WsConnection implements Connection {
   setTeam(t: Team) { this.send({ t: 'team', team: t }); }
   chooseCard(i: number) { this.send({ t: 'card', i }); }
   private prefs: Prefs | null = null;
-  setPrefs(p: Prefs) { this.prefs = p; this.send({ t: 'pref', dmRandom: p.dmRandom, skins: p.skins }); }
+  setPrefs(p: Prefs) { this.prefs = p; this.send({ t: 'pref', dmRandom: p.dmRandom, skins: p.skins, knife: p.knife, gloves: p.gloves, music: p.music, graffiti: p.graffiti }); }
   chat(text: string, team: boolean) { this.send({ t: 'chat', text, team }); }
   mark(p: V3) { this.send({ t: 'mark', x: p.x, y: p.y, z: p.z }); }
+  spray() { this.send({ t: 'spray' }); }
   radio(i: number) { this.send({ t: 'radio', i }); }
   callVote(kind: VoteKind, target?: number) { this.send({ t: 'vote', kind, target }); }
   castVote(yes: boolean) { this.send({ t: 'voteCast', yes }); }

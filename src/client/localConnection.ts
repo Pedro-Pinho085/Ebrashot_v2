@@ -34,6 +34,7 @@ export class LocalConnection implements Connection {
   setPrefs(p: Prefs) { this.match.setPrefs(this.meId, p); }
   chat(text: string, team: boolean) { this.match.chat(this.meId, text, team); }
   mark(p: V3) { this.match.mark(this.meId, p); }
+  spray() { this.match.spray(this.meId); }
   radio(i: number) { this.match.radio(this.meId, i); }
   callVote(kind: VoteKind, target?: number) {
     const err = this.match.callVote(this.meId, kind, target);

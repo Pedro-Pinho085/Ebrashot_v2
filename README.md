@@ -36,7 +36,7 @@ Outros scripts:
 - `npm run check:maps` verifica se cada mapa tem navegação ligando os dois spawns aos dois bombsites.
 - `npm run lookdev` gera `dist-lookdev/preview.html`, uma prévia 3D única (abre em qualquer navegador) que compara o visual antigo com o estilizado nos 6 mapas, nos personagens e nas armas.
 - `npm run test:mp` testa o multiplayer contra um servidor já rodando (`npm start`, ou outro endereço com `WS_URL=ws://host:porta/ws`): criação e entrada em squad por código, troca de time, chat, permissões do líder, entrada no meio da partida, ack de comandos, replicação de movimento, migração de líder, squad com modo e mapa escolhidos, bloqueio de speedhack, ping medido pelo servidor, compressão e reconexão na mesma vaga.
-- `npm run test:accounts` testa as contas sem precisar de servidor rodando: cadastro, login, tokens, API HTTP, compra de skins, teto de pontos offline, Elo, abandono, armazenamento em JSON e em Postgres (com `pg-mem`) e uma partida ranqueada pelo WebSocket.
+- `npm run test:accounts` testa as contas sem precisar de servidor rodando: cadastro, login, tokens, API HTTP, inventário (compra, equipar, vender, adesivos, contrato de troca, migração de contas antigas, contadores), teto de pontos offline, Elo, abandono, armazenamento em JSON e em Postgres (com `pg-mem`) e uma partida ranqueada pelo WebSocket.
 - `npm run typecheck` roda só a verificação de tipos.
 
 O GitHub Actions (`.github/workflows/ci.yml`) roda typecheck, build, `check:maps`, `sim -- all`, `test:accounts` e `test:mp` a cada push e pull request.
@@ -104,11 +104,21 @@ Sahel, Porto e Vila têm **portas** que abrem e fecham com E (os bots também ab
 
 Cada mapa tem decoração própria ao redor (dunas e palmeiras, mar e guindastes, telhados de telha, torres de resfriamento, picos nevados, selva e pirâmide). Ela é só visual e não entra na colisão.
 
-### Skins
+### Inventário (pinturas, facas, luvas, adesivos, grafites, música)
 
-Ao fim de cada partida você ganha pontos: 20 por jogar, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata e na Corrida (exige pelo menos 1 abate). Contra bots rende 70%. Com os pontos, compre acabamentos na tela **Skins** e equipe por arma. Skins são só visuais e os outros jogadores veem a skin da arma que você está segurando.
+Ao fim de cada partida você ganha pontos: 20 por jogar, +3 por abate, +1 por assistência, +50 na vitória (+20 no empate) e bônus de pódio no Mata-mata e na Corrida (exige pelo menos 1 abate). Contra bots rende 70%. Os pontos compram itens na tela **Inventário** (abas Loja, Meus itens e Contrato de troca). Tudo é só visual; os outros jogadores online veem a pintura/faca da arma na sua mão, suas luvas e ouvem seu kit de música quando você é MVP.
 
-Sem conta, pontos e skins ficam no navegador. Com conta, ficam no servidor: o servidor paga os pontos das partidas online e só deixa usar skin comprada. Pontos de partidas contra bots (que rodam no navegador e o servidor não tem como conferir) entram na conta com teto de 300 por dia.
+- **Pinturas** (36, raridades Comum → Oculta): cada compra sorteia **desgaste** (0 a 1: Impecável, Pouco usada, Usada, Desgastada, Castigada) e uma **semente** (0–999) que muda o padrão. O desgaste descasca primeiro as quinas. Cada item vai em uma arma de fogo por vez.
+- **Contador** (×1,6 no preço): conta os abates feitos com aquela arma/faca e aparece num visor na arma. Online o servidor conta; contra bots entra junto com os pontos do dia (até 60 por arma).
+- **Facas** (19 formatos: baioneta, karambit, borboleta, bowie, tanto, etc.): o acabamento é sorteado (ou lisa).
+- **Luvas** (8 modelos): aparecem nas mãos em primeira pessoa, com acabamento e desgaste sorteados.
+- **Adesivos** (24, normais/holo/brilhantes/dourados): até 4 por pintura; raspar destrói.
+- **Grafites** (12): equipe e aperte **T** para pichar a parede ou o chão à sua frente (até 3 m, um a cada 20 s).
+- **Kits de música** (8): trocam a vinheta de início de round e tocam no MVP.
+- **Contrato de troca**: 10 pinturas da mesma raridade (até Secreta) viram 1 da raridade seguinte; desgaste = média das 10; com Contador em todas, o resultado também tem.
+- Vender devolve 40% do preço (desgaste baixo e acabamento valem mais).
+
+Sem conta, pontos e itens ficam no navegador (a carteira antiga é convertida automaticamente). Com conta, ficam no servidor, que sorteia os itens, valida o que você equipa e conta os abates. Pontos de partidas contra bots (que rodam no navegador e o servidor não tem como conferir) entram na conta com teto de 300 por dia.
 
 ### Contas e ranking
 
@@ -146,7 +156,7 @@ A navegação dos bots é gerada automaticamente a partir da geometria de cada m
 
 ## Controles
 
-**PC:** clique para travar o mouse. WASD move, Espaço pula, Ctrl ou C agacha, Shift anda em silêncio, 1 a 5 ou a roda do mouse trocam de arma (o 4 alterna entre as granadas), Q volta para a última arma, R recarrega, G dropa a arma, E planta, desarma, pega arma, abre porta ou pega refém, B abre a loja, F inspeciona, Tab mostra o placar e Esc abre o menu. Botão direito: luneta da AWP, silenciador, rajada, ataque pesado da faca ou granada curta. Chat, rádio, votos, compra rápida e voo livre estão em [Recursos de partida](#recursos-de-partida). Todas as teclas podem ser trocadas em Configurações → Teclas.
+**PC:** clique para travar o mouse. WASD move, Espaço pula, Ctrl ou C agacha, Shift anda em silêncio, 1 a 5 ou a roda do mouse trocam de arma (o 4 alterna entre as granadas), Q volta para a última arma, R recarrega, G dropa a arma, E planta, desarma, pega arma, abre porta ou pega refém, B abre a loja, F inspeciona, T picha o grafite equipado, Tab mostra o placar e Esc abre o menu. Botão direito: luneta da AWP, silenciador, rajada, ataque pesado da faca ou granada curta. Chat, rádio, votos, compra rápida e voo livre estão em [Recursos de partida](#recursos-de-partida). Todas as teclas podem ser trocadas em Configurações → Teclas.
 
 No PC a partida abre em tela cheia (dá para desligar em Configurações → Jogo). No Chrome, Edge e Opera a tela cheia trava os atalhos do navegador, então Ctrl+W, Ctrl+R e Ctrl+número não fecham, recarregam nem trocam a aba quando você agacha andando. Segure Esc para sair da tela cheia. Em qualquer navegador, fechar ou recarregar a aba no meio da partida pede confirmação.
 
@@ -174,7 +184,7 @@ src/shared/   simulação determinística compartilhada por cliente, servidor e 
   ranks.ts      faixas de rating e modos ranqueados
 src/client/   Three.js: render, viewmodel procedural, efeitos com pooling, HUD em DOM, entrada, áudio Web Audio
   demo.ts       gravação e reprodução de demos (snapshots comprimidos com gzip)
-  account.ts    login, perfil, ranking e carteira de skins pela API
+  account.ts    login, perfil, ranking e inventário pela API
 server/       WebSocket (ws): squads com código, salas públicas, espectadores, loop de 64 ticks, snapshots a ~21 Hz, validação e limite de mensagens
   accounts.ts   contas, Elo, estatísticas e punição por abandono; API HTTP em /api; Postgres ou arquivo JSON
 ```
@@ -202,7 +212,8 @@ server/       WebSocket (ws): squads com código, salas públicas, espectadores,
 - O alvo de 60 FPS **não foi medido em GPU real** (nem notebook com vídeo integrado, nem celular). Os testes automatizados rodaram com renderização por software. Use o teste de desempenho do menu para medir na sua máquina.
 - O protocolo de rede usa JSON comprimido. A compressão custa cerca de 2% de um núcleo do servidor por sala cheia.
 - O anti-cheat é básico: comandos sanitizados, limite de comandos por tick e de mensagens por segundo, e validação de compra e de dano no servidor. Não há detecção de aimbot ou wallhack. A lag compensation depende do ping medido, e um cliente modificado que atrase de propósito as respostas de ping ainda pode ganhar até ~600 ms de volta no tempo.
-- Sem conta, pontos e skins ficam no `localStorage`: quem editar o armazenamento local consegue se dar pontos, e o servidor não sabe se um convidado comprou a skin que está usando. Com conta isso é validado, mas os pontos de partidas contra bots são declarados pelo próprio navegador (por isso o teto diário).
+- Sem conta, pontos e itens ficam no `localStorage`: quem editar o armazenamento local consegue se dar itens, e o servidor não sabe se um convidado comprou o que está usando.
+- O padrão das pinturas (camuflagem, mármore, pixel) é calculado por vértice; como os modelos são low-poly, padrões finos aparecem borrados. Cor sólida, degradê e metal ficam fiéis. Com conta isso é validado, mas os pontos de partidas contra bots são declarados pelo próprio navegador (por isso o teto diário).
 - A punição por abandono só vale para quem está logado: dá para sair da conta e jogar ranqueada como convidado, só que aí a partida não vale rating.
 - Não há recuperação de senha (não há e-mail na conta) nem troca de nome.
 - Os reféns não levam dano, e com os bots atuais o Resgate favorece o lado TR.

@@ -2,6 +2,7 @@ import type { WeaponId } from '../../../shared/weapons';
 import type { BuildCtx } from '../weaponCatalog';
 import * as gear from './gear';
 import * as heavy from './heavy';
+import { KNIFE_BUILDERS } from './knives';
 import * as misc from './misc';
 import * as pistols from './pistols';
 import * as rifles from './rifles';
@@ -26,6 +27,14 @@ export function buildHD(id: WeaponId | 'incendiary', c: BuildCtx): boolean {
   for (const geo of c.g.parts) { if (k !== 1) geo.scale(k, k, k); geo.translate(0, dy, 0); }
   for (const geo of [...c.mg.parts, ...c.sg.parts]) if (k !== 1) geo.scale(k, k, k);
   for (const v of [c.muzzle.position, c.grip, c.support]) { v.multiplyScalar(k); v.y += dy; }
+  return true;
+}
+
+/** Faca cosmética (k-...): mesmo referencial da faca padrão. */
+export function buildKnifeHD(type: string, c: BuildCtx): boolean {
+  const f = KNIFE_BUILDERS[type];
+  if (!f) return false;
+  f(c);
   return true;
 }
 

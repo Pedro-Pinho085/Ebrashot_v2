@@ -625,7 +625,29 @@ input.tgl:checked::after { transform: translateX(20px); background: #fff; }
 .sk-grid { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
 .sk-card { display: flex; align-items: center; gap: 10px; padding: 8px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06); border-left: 3px solid #6b7480; cursor: pointer; }
 .sk-card:hover { border-color: rgba(255, 255, 255, .25); }
-.sk-card.t1 { border-left-color: #4b8bd6; } .sk-card.t2 { border-left-color: #a35be0; } .sk-card.t3 { border-left-color: #f2c14e; }
+.sk-card[style*="--rc"] { border-left-color: var(--rc); }
+.sk-card.it { flex-wrap: wrap; }
+.sk-card.off { opacity: .4; cursor: not-allowed; }
+.sk-btns { display: flex; gap: 4px; }
+.sk-tabs, .sk-cats { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.skins .chip { padding: 5px 10px; font-size: 13px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1); color: #cfd6dc; cursor: pointer; }
+.skins .chip.on { background: rgba(242, 193, 78, .18); border-color: #f2c14e; color: #fff; }
+.sk-tabs .chip { flex: 1; font-weight: 700; }
+.sk-ctr { font-size: 12px; color: #f0a55a; display: flex; gap: 4px; align-items: center; margin-left: auto; cursor: pointer; }
+.sk-sw.ic { display: grid; place-items: center; font-size: 16px; color: #fff; text-shadow: 0 1px 2px #000; background: #2a2e33; }
+.sk-sw.img { background-size: contain; background-repeat: no-repeat; background-position: center; background-color: rgba(255, 255, 255, .04); }
+.sk-info .ctr { color: #ff8a1e; font-weight: 700; }
+.sk-info .eqn { color: #7bd88f; }
+.sk-stk { flex-basis: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding-top: 6px; }
+.sk-stk .slot { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; background: rgba(0, 0, 0, .3); min-height: 54px; justify-content: center; }
+.sk-stk img { width: 32px; height: 32px; }
+.sk-stk select { width: 100%; font-size: 11px; background: #15191d; color: #cfd6dc; border: 1px solid rgba(255, 255, 255, .12); }
+.sk-stk button { padding: 2px 6px; font-size: 11px; }
+.sk-trade { display: flex; align-items: center; gap: 10px; padding: 8px; background: rgba(255, 255, 255, .05); }
+.sk-trade button { margin-left: auto; }
+.sk-msg { min-height: 0; max-height: 0; overflow: hidden; font-size: 13px; color: #7bd88f; transition: max-height .2s; }
+.sk-msg.on { max-height: 40px; }
+.sk-msg.bad { color: #ff7a6b; }
 .sk-card.pv { background: rgba(242, 193, 78, .1); }
 .sk-card.eq { outline: 1px solid rgba(120, 220, 140, .6); }
 .sk-sw { width: 44px; height: 28px; flex: none; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .15); }

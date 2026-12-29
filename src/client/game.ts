@@ -26,7 +26,10 @@ import { rayBox } from '../shared/world';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterGear, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
 import { type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
-import { type SkinWallet, loadWallet, payMatch } from './skinStore';
+import { type SkinWallet, loadWallet, payMatch, walletSpecs } from './skinStore';
+import { makeSpray } from './render/decals';
+import { musicById } from '../shared/items';
+import type { WeaponId as WId } from '../shared/weapons';
 import { account, applyMatchResult, claimOffline } from './account';
 import { enterGameFullscreen } from './keyGuard';
 import { matchPoints } from '../shared/skins';
@@ -226,6 +229,7 @@ export class Game {
       onRadio: () => { if (this.predicted?.alive && !this.mode.ffa) this.comms.toggleRadio(); },
       onPing: () => this.sendMark(),
       onAutobuy: () => this.autoBuy(),
+      onSpray: () => { if (!this.specs?.graffiti) this.hud.toast('Equipe um grafite no Inventário'); else this.conn.spray(); },
       onNoclip: () => { if (this.mode.practice) this.conn.noclip(); else this.hud.toast('Voo livre só no modo Treino'); },
       onVote: (yes) => { if (this.voteOpen) { this.conn.castVote(yes); this.voteOpen = false; this.hud.toast(yes ? 'Você votou SIM' : 'Você votou NÃO'); } },
       onRebuy: () => this.reBuy(),
@@ -284,6 +288,7 @@ export class Game {
       this.hud.toast(this.settings.dmRandom ? 'Armas aleatórias LIGADAS (valem no próximo renascimento)' : 'Armas aleatórias DESLIGADAS');
     };
     this.wallet = loadWallet();
+    this.applyCosmetics();
     this.clickEl = document.createElement('div');
     this.clickEl.className = 'click-to-play';
     this.clickEl.innerHTML = '<div>Clique para jogar</div><small>WASD mover · Mouse mirar · B comprar · Tab placar · Esc menu</small>';
@@ -310,7 +315,8 @@ export class Game {
     window.addEventListener('resize', this.onResize);
     this.resize();
     this.vm.skinFor = (id) => {
-      const sk = this.wallet?.equip[id] ?? '';
+      const specs = this.specs;
+      const sk = (id === 'knife' ? specs?.knife : specs?.skins[id]) ?? '';
       const st = this.predicted;
       const slot = st?.inv.primary?.id === id ? st.inv.primary : st?.inv.secondary?.id === id ? st.inv.secondary : null;
       return WEAPONS[id].altMode === 'silencer' && slot?.alt ? `${sk}~ns` : sk;
@@ -897,7 +903,7 @@ export class Game {
       }
       case 'matchEnd': {
         const me = this.snap?.players.find((p) => p.id === this.snap?.you);
-        this.payout(e.win);
+        this.payout(e.win, e.stats?.find((x) => x.id === you)?.kw);
         if (this.mode.ffa) this.hud.banner(`FIM DE JOGO<small>${e.best === me?.n ? 'Você venceu!' : `Vencedor: ${e.best ?? '—'}`}</small>`, '', 8);
         else this.hud.banner(e.win === 'draw' ? `EMPATE${e.best ? `<small>Destaque: ${e.best}</small>` : ''}` : `FIM DE JOGO<small>${e.win === this.team ? 'Vitória!' : 'Derrota'}${this.mode.id === 'armsrace' && e.best ? ` · ${e.best} venceu com a faca` : ''}</small>`, e.win === 'draw' ? '' : e.win, 8);
         if (e.stats) {
@@ -913,6 +919,9 @@ export class Game {
       case 'mvp': {
         const p = this.playerName(e.id);
         if (p) this.hud.bannerAppend(`<small class="mvp-line">★ MVP: ${p.n.replace(/[<>&]/g, '')} (${e.why})</small>`);
+        // kit de música do MVP (depois da vinheta do round)
+        const kit = musicById(this.snap?.players.find((q) => q.id === e.id)?.mu);
+        if (kit) window.setTimeout(() => { if (this.running) this.audio.kitPhrase(kit, 'mvp'); }, 1300);
         break;
       }
       case 'halftime': this.hud.banner('INTERVALO<small>Troca de lados</small>', '', 4); break;
@@ -931,6 +940,7 @@ export class Game {
         break;
       }
       case 'mark': this.addMark(e.id, e.p, e.loc); break;
+      case 'spray': this.addSpray(e.id, e.g, e.p, e.n, e.yaw); break;
       case 'hostage':
         if (e.a === 'drop') this.hud.toast('O refém caiu: quem carregava morreu');
         if (e.a === 'pick' && e.id === you) { this.hud.toast('Leve o refém até a base CT'); this.audio.ui('pickup'); }
@@ -1330,12 +1340,38 @@ export class Game {
   private matchesEnded = 0;
   private readonly sessionKey = Math.random().toString(36).slice(2, 8);
 
+  private specs: ReturnType<typeof walletSpecs> | null = null;
+  /** Luvas e kit de música do inventário no viewmodel e no som. */
+  private applyCosmetics() {
+    this.specs = walletSpecs(this.wallet);
+    this.vm.gloves = this.specs.gloves;
+    this.audio.kit = musicById(this.specs.music) ?? null;
+  }
   private sendPrefs() {
-    this.conn.setPrefs({ dmRandom: this.settings.dmRandom, skins: { ...this.wallet.equip } as Record<string, string> });
+    const s = this.specs ?? walletSpecs(this.wallet);
+    this.conn.setPrefs({ dmRandom: this.settings.dmRandom, skins: { ...s.skins }, knife: s.knife, gloves: s.gloves, music: s.music, graffiti: s.graffiti });
+  }
+
+  /** Grafites na parede: um por jogador (o novo substitui o antigo). */
+  private sprays = new Map<number, THREE.Mesh>();
+  private addSpray(id: number, g: string, p: { x: number; y: number; z: number }, n: { x: number; y: number; z: number }, yaw: number) {
+    const m = makeSpray(g);
+    if (!m) return;
+    const old = this.sprays.get(id);
+    if (old) { old.removeFromParent(); (old.material as THREE.Material).dispose(); }
+    m.position.set(p.x + n.x * 0.012, p.y + n.y * 0.012, p.z + n.z * 0.012);
+    const nv = new THREE.Vector3(n.x, n.y, n.z);
+    m.lookAt(m.position.clone().add(nv));
+    // no chão/teto, a parte de cima do desenho aponta para longe de quem pichou
+    if (Math.abs(n.y) > 0.7) m.rotateZ(-yaw + Math.PI);
+    m.name = 'spray';
+    this.scene.add(m);
+    this.sprays.set(id, m);
+    this.audio.snowPuff(p);
   }
 
   /** Paga os pontos de skin ao fim da partida. */
-  private payout(win: string) {
+  private payout(win: string, kills?: Partial<Record<WId, number>>) {
     // online com conta o servidor paga (e avisa por onAccount); treino não paga
     if (this.mode.practice || (!this.conn.offline && account())) return;
     const snap = this.snap;
@@ -1350,11 +1386,11 @@ export class Game {
     const pts = matchPoints({ won, draw: win === 'draw', kills: me.k, assists: me.as, offline: this.conn.offline, podium: this.mode.ffa ? podium : 0 });
     if (account()) {
       // contra bots com conta: credita na conta (o servidor limita por dia, já que não tem como conferir)
-      claimOffline(pts).then((r) => this.hud.feedMsg(r.got ? `+${r.got} pontos na conta` : 'Limite diário de pontos contra bots atingido'))
+      claimOffline(pts, kills).then((r) => this.hud.feedMsg(r.got ? `+${r.got} pontos na conta` : 'Limite diário de pontos contra bots atingido'))
         .catch((err: Error) => this.hud.feedMsg(`Pontos não creditados: ${err.message}`));
       return;
     }
-    if (payMatch(this.wallet, `${this.sessionKey}:${this.matchesEnded++}`, pts)) {
+    if (payMatch(this.wallet, `${this.sessionKey}:${this.matchesEnded++}`, pts, kills)) {
       this.hud.feedMsg(`+${pts} pontos de skin (total ${this.wallet.points})`);
     }
   }

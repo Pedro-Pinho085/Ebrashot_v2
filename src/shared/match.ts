@@ -9,7 +9,7 @@ import { type GrenadeProj, stepGrenade } from './grenades';
 import { type MapData, inRect, rectCenter } from './map';
 import { type MapId, buildMap, ensureNav } from './maps';
 import { ARMS_RACE, ARMS_RACE_KILLS, DEMOLITION, DM_PRIMARIES, MODES, type ModeDef, type ModeId, type RetakeCard, dmPoints, retakeDeck, teamWeapon } from './modes';
-import { isSkinId } from './skins';
+import { graffitiById, musicById, sanitizeSpec } from './items';
 import { RADIO, calloutAt } from './callouts';
 import { type V3, clamp, dirFromAngles, dist, r2, r3 } from './math';
 import { Nav } from './nav';
@@ -75,8 +75,11 @@ export interface ServerPlayer extends PlayerState {
   /** Retomada: cartas oferecidas neste round e a escolhida */
   cardOffer: RetakeCard[];
   card: number;
-  /** skin equipada por arma (só visual) */
+  /** cosmético equipado por arma (spec do item; 'knife' = faca), luvas, kit de música e grafite (só visual) */
   skins: Partial<Record<WeaponId, string>>;
+  gloves: string; music: string; graffiti: string;
+  /** abates com cada arma nesta partida (contadores) e quando pichou por último */
+  killsBy: Partial<Record<WeaponId, number>>; sprayAt: number;
   /** estatísticas da partida */
   dmgTotal: number; hsKills: number; utilDmg: number; flashedEnemies: number; mvps: number; firstKills: number;
   /** abates neste round (MVP) */
@@ -236,7 +239,7 @@ export class Match {
       kills: 0, deaths: 0, assists: 0, queue: [], lastSeq: 0, lastCmd: emptyCmd(), brain: null as BotBrain | null,
       plantT: 0, defuseT: 0, flashEnd: 0, dmgFrom: new Map<number, number>(), burnAcc: 0, spottedUntil: 0, ping: 0, events: [],
       spawnTime: 0, respawnAt: 0, level: 0, protectUntil: 0, cmdBudget: 0, away: false,
-      dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {},
+      dmPrimary: null, dmSecondary: null, dmRandom: false, firedSinceSpawn: false, pts: 0, lvlKills: 0, cardOffer: [], card: 0, skins: {}, gloves: '', music: '', graffiti: '', killsBy: {}, sprayAt: -99,
       dmgTotal: 0, hsKills: 0, utilDmg: 0, flashedEnemies: 0, mvps: 0, firstKills: 0, roundKills: 0, flashedBy: 0, flashedUntil: 0, commAt: -9, idleT: 0, afkWarned: false, hostT: 0, bought: new Set<string>(), volleyHit: false,
       healLeft: 0, revealUntil: 0,
     });
@@ -462,17 +465,35 @@ export class Match {
   }
 
   /** Preferências do jogador: armas aleatórias no Mata-mata e skins. */
-  setPrefs(id: number, prefs: { dmRandom?: unknown; skins?: unknown }) {
+  setPrefs(id: number, prefs: { dmRandom?: unknown; skins?: unknown; knife?: unknown; gloves?: unknown; music?: unknown; graffiti?: unknown }) {
     const p = this.players.get(id);
     if (!p || p.isBot) return;
     if (typeof prefs.dmRandom === 'boolean') p.dmRandom = prefs.dmRandom;
     if (prefs.skins && typeof prefs.skins === 'object') {
       const out: Partial<Record<WeaponId, string>> = {};
       for (const [w, sk] of Object.entries(prefs.skins as Record<string, unknown>).slice(0, 64)) {
-        if (w in WEAPONS && typeof sk === 'string' && isSkinId(sk)) out[w as WeaponId] = sk;
+        // pintura só em arma de fogo; a faca vem à parte
+        if (w in WEAPONS && WEAPONS[w as WeaponId].slot <= 1) { const v = sanitizeSpec(sk); if (v && !v.startsWith('k-') && !v.startsWith('g-')) out[w as WeaponId] = v; }
       }
+      const kn = sanitizeSpec(prefs.knife);
+      if (kn) out.knife = kn;
       p.skins = out;
     }
+    if (prefs.gloves !== undefined) { const g = sanitizeSpec(prefs.gloves); p.gloves = g.startsWith('g-') ? g : ''; }
+    if (prefs.music !== undefined) p.music = typeof prefs.music === 'string' && musicById(prefs.music) ? prefs.music : '';
+    if (prefs.graffiti !== undefined) p.graffiti = typeof prefs.graffiti === 'string' && graffitiById(prefs.graffiti) ? prefs.graffiti : '';
+  }
+
+  /** Grafite: pinta a parede para onde olha (até 3 m), no máximo um a cada 20 s. */
+  spray(id: number) {
+    const p = this.players.get(id);
+    if (!p || !p.alive || !p.graffiti || this.time - p.sprayAt < 20) return;
+    const e = eyePos(p), dir = dirFromAngles(p.yaw, clamp(p.pitch, -1.55, 1.55));
+    const h = this.world.raycast(e, dir, 3);
+    if (!h) return;
+    p.sprayAt = this.time;
+    const pt = { x: r3(e.x + dir.x * (h.t - 0.01)), y: r3(e.y + dir.y * (h.t - 0.01)), z: r3(e.z + dir.z * (h.t - 0.01)) };
+    this.broadcast({ e: 'spray', id, g: p.graffiti, p: pt, n: h.normal, yaw: r2(p.yaw) });
   }
 
   // ------------------------------------------------------------ comunicação
@@ -881,6 +902,7 @@ export class Match {
       id: p.id, n: p.name, tm: p.team, bot: p.isBot, k: p.kills, d: p.deaths, a: p.assists,
       adr: Math.round(p.dmgTotal / rounds), hs: p.kills > 0 ? Math.round((p.hsKills / p.kills) * 100) : 0,
       mvp: p.mvps, ud: Math.round(p.utilDmg), ef: p.flashedEnemies, fk: p.firstKills, pts: p.pts,
+      ...(p.isBot || !Object.keys(p.killsBy).length ? {} : { kw: { ...p.killsBy } }),
     }));
   }
 
@@ -947,7 +969,7 @@ export class Match {
     this.timeouts = { T: 3, CT: 3 }; this.timeoutNext = null; this.vote = null;
     for (const p of this.players.values()) {
       p.money = this.mode.startMoney; p.kills = 0; p.deaths = 0; p.assists = 0; p.alive = false; p.level = 0; p.lvlKills = 0; p.pts = 0; p.respawnAt = 0;
-      p.dmgTotal = 0; p.hsKills = 0; p.utilDmg = 0; p.flashedEnemies = 0; p.mvps = 0; p.firstKills = 0;
+      p.dmgTotal = 0; p.hsKills = 0; p.utilDmg = 0; p.flashedEnemies = 0; p.mvps = 0; p.firstKills = 0; p.killsBy = {};
     }
     this.startRound();
   }
@@ -1450,6 +1472,7 @@ export class Match {
     if (k && k !== v) {
       if (this.isEnemy(k, v)) {
         k.kills++; k.roundKills++;
+        if (w !== 'bomb' && w !== 'world') k.killsBy[w] = (k.killsBy[w] ?? 0) + 1;
         if (hs) k.hsKills++;
         if (!this.mode.respawn && !this.firstKillDone) { k.firstKills++; this.firstKillDone = true; }
         if (w !== 'bomb' && w !== 'world' && WEAPONS[w].cls === 'sniper' && k.scope === 0 && k.rescope === 0) flags.ns = true;
@@ -1847,7 +1870,7 @@ export class Match {
         k: p.kills, d: p.deaths, as: p.assists, c4: friend ? p.inv.c4 : false, sp: p.spottedUntil > this.time, ping: p.ping,
         pts: p.pts, dm: Math.round(p.dmgTotal), mv: p.mvps,
         ...(me && p.revealUntil > this.time && this.isEnemy(me, p) ? { rv: true } : {}),
-        ...(p.inv.primary?.id === 'shield' && p.weapon !== 'shield' ? { bk: true } : {}), ...(p.heavy ? { hv: true } : {}), ...(p.exo ? { ex: true } : {}), sk: (p.skins[p.weapon] ?? '') + (WEAPONS[p.weapon].altMode === 'silencer' && slotState(p)?.alt ? '~ns' : ''),
+        ...(p.inv.primary?.id === 'shield' && p.weapon !== 'shield' ? { bk: true } : {}), ...(p.heavy ? { hv: true } : {}), ...(p.exo ? { ex: true } : {}), sk: (p.skins[p.weapon] ?? '') + (WEAPONS[p.weapon].altMode === 'silencer' && slotState(p)?.alt ? '~ns' : ''), ...(p.gloves ? { gl: p.gloves } : {}), ...(p.music ? { mu: p.music } : {}),
       });
     }
     const showBomb = !me || me.team === 'T' || this.bomb.st === 'planted' || this.bomb.st === 'defused' || this.bomb.st === 'exploded';

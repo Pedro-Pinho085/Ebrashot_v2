@@ -10,6 +10,7 @@ import type { ClientMsg, MatchStat, PublicRoomInfo, RoundHist, RoomStatus, Serve
 import { SHOP } from '../src/shared/weapons';
 import { RANKED_MODES } from '../src/shared/ranks';
 import { VETO_STEP_MS, type VetoState, newVeto, vetoAuto, vetoBan, vetoSide, vetoTurn } from '../src/shared/veto';
+import { loadoutSpecs } from '../src/shared/items';
 import { type Account, type Participant, accountByToken, accountNameTaken, cooldownLeft, penalizeAbandon, recordMatch } from './accounts';
 
 const MAX_PER_ROOM = 10;
@@ -767,8 +768,15 @@ export function attachGameServer(http: Server) {
           break;
 
         case 'pref':
-          // com conta, as skins vêm do servidor (só as compradas); convidado manda as do navegador
-          if (client && client.room.match && client.playerId) client.room.match.setPrefs(client.playerId, { dmRandom: msg.dmRandom, skins: client.account ? { ...client.account.equip } : msg.skins });
+          // com conta, os cosméticos vêm do inventário no servidor; convidado manda os do navegador
+          if (client && client.room.match && client.playerId) {
+            const own = client.account ? loadoutSpecs(client.account.inv) : null;
+            client.room.match.setPrefs(client.playerId, own ? { dmRandom: msg.dmRandom, ...own } : { dmRandom: msg.dmRandom, skins: msg.skins, knife: msg.knife, gloves: msg.gloves, music: msg.music, graffiti: msg.graffiti });
+          }
+          break;
+
+        case 'spray':
+          if (client && client.room.match && client.playerId) client.room.match.spray(client.playerId);
           break;
 
         case 'team':

@@ -8,8 +8,11 @@ import { dirname, join } from 'node:path';
 import type { Team } from '../src/shared/constants';
 import type { ModeId } from '../src/shared/modes';
 import type { MatchStat } from '../src/shared/protocol';
-import { isSkinId, matchPoints, skinById } from '../src/shared/skins';
-import { WEAPONS, type WeaponId } from '../src/shared/weapons';
+import { matchPoints } from '../src/shared/skins';
+import {
+  type Inventory, emptyInventory, invAddKills, invApplySticker, invBuy, invEquip, invScrape, invSell, invTradeUp, isEquipSlot,
+  loadoutSpecs, migrateOldSkins, sanitizeInventory,
+} from '../src/shared/items';
 import { RANKED_MODES, START_RATING, tierOf } from '../src/shared/ranks';
 
 export interface MatchRecord { at: number; mode: ModeId; map: string; result: 'V' | 'D' | 'E'; k: number; d: number; delta: number; pts: number }
@@ -27,8 +30,11 @@ export interface Account {
   matches: number; wins: number; losses: number; draws: number;
   kills: number; deaths: number; assists: number; hs: number; mvps: number; dmg: number; rounds: number;
   points: number;
-  owned: string[];
-  equip: Partial<Record<WeaponId, string>>;
+  /** inventário de cosméticos (itens com desgaste/semente/contador) e o que está equipado */
+  inv: Inventory;
+  /** formato antigo (antes do inventário): migrado ao carregar */
+  owned?: string[];
+  equip?: Partial<Record<string, string>>;
   /** quando abandonou partidas ranqueadas (últimas 24 h) */
   abandons: number[];
   cooldownUntil: number;
@@ -132,6 +138,9 @@ export async function initAccounts(opts: { pool?: PgLike; dir?: string } = {}) {
     store = new JsonStore(opts.dir ?? process.env.DATA_DIR ?? join(process.cwd(), 'data')); backend = 'arquivo JSON';
   }
   for (const a of await store.load()) {
+    // contas de antes do inventário: cada skin comprada vira um item (desgaste mínimo), equipadas continuam equipadas
+    if (!a.inv) { a.inv = migrateOldSkins(a.owned ?? [], a.equip ?? {}, Math.random); delete a.owned; delete a.equip; store.save(a); }
+    else a.inv = sanitizeInventory(a.inv);
     accounts.set(a.key, a);
     for (const t of a.tokens) byToken.set(t, a);
   }
@@ -179,7 +188,7 @@ export async function register(name: unknown, password: unknown): Promise<{ toke
     name: name.trim(), key, salt, hash, tokens: [], created: Date.now(),
     rating: START_RATING, peak: START_RATING, matches: 0, wins: 0, losses: 0, draws: 0,
     kills: 0, deaths: 0, assists: 0, hs: 0, mvps: 0, dmg: 0, rounds: 0,
-    points: 150, owned: [], equip: {}, abandons: [], cooldownUntil: 0, offlineDay: '', offlineToday: 0, history: [],
+    points: 150, inv: emptyInventory(), abandons: [], cooldownUntil: 0, offlineDay: '', offlineToday: 0, history: [],
   };
   accounts.set(key, a);
   const token = newToken(a);
@@ -206,7 +215,7 @@ export function logout(a: Account, token: string) {
 
 /** Dados que só o dono vê. */
 export function privateProfile(a: Account) {
-  return { ...publicProfile(a), points: a.points, owned: a.owned, equip: a.equip, cooldown: Math.max(0, Math.ceil((a.cooldownUntil - Date.now()) / 1000)) };
+  return { ...publicProfile(a), points: a.points, inv: a.inv, cooldown: Math.max(0, Math.ceil((a.cooldownUntil - Date.now()) / 1000)) };
 }
 
 export function publicProfile(a: Account) {
@@ -256,6 +265,7 @@ export function recordMatch(mode: ModeId, map: string, win: Team | 'draw', parts
     a.points += pts;
     a.matches++;
     if (won) a.wins++; else if (draw) a.draws++; else a.losses++;
+    if (st?.kw) invAddKills(a.inv, st.kw);
     if (st) {
       a.kills += st.k; a.deaths += st.d; a.assists += st.a; a.mvps += st.mvp;
       a.hs += Math.round((st.k * st.hs) / 100); // MatchStat traz % de headshot
@@ -335,23 +345,43 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, path:
     if (!me) return json(res, 401, { error: 'Entre na sua conta' }), true;
     if (route === 'GET /api/me') return json(res, 200, privateProfile(me)), true;
     if (route === 'POST /api/logout') { logout(me, bearer); return json(res, 200, { ok: true }), true; }
-    if (route === 'POST /api/skins/buy') {
+    if (req.method === 'POST' && path.startsWith('/api/inv/')) {
       const b = await readBody(req);
-      const s = skinById(b.skin);
-      if (!s) return json(res, 400, { error: 'Skin inválida' }), true;
-      if (me.owned.includes(s.id)) return json(res, 400, { error: 'Você já tem essa skin' }), true;
-      if (me.points < s.price) return json(res, 400, { error: 'Pontos insuficientes' }), true;
-      me.points -= s.price; me.owned.push(s.id); persist(me);
-      return json(res, 200, privateProfile(me)), true;
-    }
-    if (route === 'POST /api/skins/equip') {
-      const b = await readBody(req);
-      if (typeof b.weapon !== 'string' || !(b.weapon in WEAPONS)) return json(res, 400, { error: 'Arma inválida' }), true;
-      if (!b.skin) delete me.equip[b.weapon as WeaponId];
-      else if (isSkinId(b.skin) && me.owned.includes(b.skin)) me.equip[b.weapon as WeaponId] = b.skin;
-      else return json(res, 400, { error: 'Você não tem essa skin' }), true;
-      persist(me);
-      return json(res, 200, privateProfile(me)), true;
+      const op = path.slice('/api/inv/'.length);
+      const ok = (extra: object = {}) => { persist(me); return json(res, 200, { ...extra, profile: privateProfile(me) }), true; };
+      const fail = (e: string) => (json(res, 400, { error: e }), true);
+      if (op === 'buy') {
+        const r = invBuy(me.inv, me.points, String(b.def ?? ''), Math.random, b.counter === true);
+        if (typeof r === 'string') return fail(r);
+        me.points -= r.cost;
+        return ok({ item: r.item });
+      }
+      if (op === 'sell') {
+        const r = invSell(me.inv, String(b.uid ?? ''));
+        if (typeof r === 'string') return fail(r);
+        me.points += r;
+        return ok({ gain: r });
+      }
+      if (op === 'equip') {
+        if (!isEquipSlot(b.slot)) return fail('Lugar inválido');
+        const e = invEquip(me.inv, b.slot, String(b.uid ?? ''));
+        return e ? fail(e) : ok();
+      }
+      if (op === 'sticker') {
+        const e = invApplySticker(me.inv, String(b.uid ?? ''), String(b.sticker ?? ''), Number(b.pos));
+        return e ? fail(e) : ok();
+      }
+      if (op === 'scrape') {
+        const e = invScrape(me.inv, String(b.uid ?? ''), Number(b.pos));
+        return e ? fail(e) : ok();
+      }
+      if (op === 'tradeup') {
+        const uids = Array.isArray(b.uids) ? b.uids.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20) : [];
+        const r = invTradeUp(me.inv, uids, Math.random);
+        if (typeof r === 'string') return fail(r);
+        return ok({ item: r });
+      }
+      return fail('Operação desconhecida');
     }
     if (route === 'POST /api/claim-offline') {
       // partidas contra bots rodam no navegador: o servidor não tem como conferir, então há um teto diário
@@ -360,7 +390,14 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, path:
       if (me.offlineDay !== day) { me.offlineDay = day; me.offlineToday = 0; }
       const want = Math.max(0, Math.min(300, Math.floor(Number(b.points) || 0)));
       const got = Math.min(want, OFFLINE_DAILY_CAP - me.offlineToday);
-      me.offlineToday += got; me.points += got; persist(me);
+      me.offlineToday += got; me.points += got;
+      // contadores contra bots: também não dá para conferir, então só enquanto ainda há pontos a ganhar no dia e com teto por arma
+      if (got > 0 && b.kw && typeof b.kw === 'object') {
+        const kw: Record<string, number> = {};
+        for (const [w, n] of Object.entries(b.kw as Record<string, unknown>).slice(0, 40)) if (typeof n === 'number' && Number.isFinite(n)) kw[w] = Math.max(0, Math.min(60, Math.floor(n)));
+        invAddKills(me.inv, kw);
+      }
+      persist(me);
       return json(res, 200, { got, left: OFFLINE_DAILY_CAP - me.offlineToday, profile: privateProfile(me) }), true;
     }
     return json(res, 404, { error: 'Rota desconhecida' }), true;
