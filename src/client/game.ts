@@ -28,7 +28,7 @@ import { DemoRecorder } from './demo';
 import { rayBox } from '../shared/world';
 import { type CharacterModel, buildCharacter, buildWeaponCached, makeTextSprite, poseCharacter, setCharacterGear, setCharacterWeapon } from './render/models';
 import { ViewModel } from './render/viewmodel';
-import { type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
+import { type GfxCore, type Settings, applyGfxPreset, saveSettings, smokeSteps } from './settings';
 import { type SkinWallet, loadWallet, payMatch, walletSpecs } from './skinStore';
 import { applyLocalMatch } from './progressStore';
 import { makeSpray } from './render/decals';
@@ -177,7 +177,8 @@ export class Game {
 
   /** Aplica as opções gráficas que podem mudar durante a partida. */
   applyGraphics() {
-    const g = this.settings;
+    // opções do jogador com os cortes da qualidade dinâmica por cima (os cortes não são salvos)
+    const g = { ...this.settings, ...this.qDown } as Settings;
     // escala de renderização
     this.computeDpr();
     const nd = g.gDynRes ? Math.min(this.dpr, this.dprMax) : this.dprMax;
@@ -1583,6 +1584,23 @@ export class Game {
     this.hud.toast('Gráficos restaurados');
   };
 
+  /** Cortes da qualidade dinâmica nesta partida (por cima das opções do jogador). */
+  private qDown: Partial<GfxCore> = {};
+  /** Próximo efeito a desligar quando o quadro passa do alvo: do mais caro e menos visível ao mais visível. */
+  private nextDegrade(): [Partial<GfxCore>, string] | null {
+    const g = { ...this.settings, ...this.qDown } as Settings;
+    const ladder: [Partial<GfxCore>, string][] = [
+      [{ gSSAO: false }, 'a oclusão em tela'],
+      [{ gReflect: false }, 'o reflexo da água'],
+      [{ gShadows: 'off' }, 'a sombra em tempo real'],
+      [{ gAtmos: false }, 'o céu atmosférico'],
+      [{ gDetail: 'off' }, 'o detalhe das superfícies'],
+      [{ gPostAA: 'off', gVolSmoke: false }, 'o antialiasing em tela e a fumaça volumétrica'],
+      [{ gViewDist: 'low', gDynLights: false }, 'a distância de visão longa e as luzes dinâmicas'],
+    ];
+    return ladder.find(([patch]) => Object.entries(patch).some(([k, v]) => (g as unknown as Record<string, unknown>)[k] !== v)) ?? null;
+  }
+
   private adaptQuality(dtRaw: number) {
     const ms = dtRaw * 1000;
     this.perf.end();
@@ -1591,8 +1609,15 @@ export class Game {
     // com limite de FPS o alvo é o próprio limite (senão 30 FPS travados derrubariam a resolução)
     const cap = this.settings.gFpsCap;
     this.dyn2.targetMs = Math.max(this.mobile ? 1000 / 30 : 1000 / 60, cap > 0 ? 1000 / cap : 0);
-    const nd = this.dyn2.update(ms, this.perf.gpuMs, this.dpr, this.dprMax, Math.min(0.5, this.dprMax));
-    if (nd !== null && Math.abs(nd - this.dpr) > 0.01) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
+    const floor = Math.min(this.mobile ? 0.6 : 0.7, this.dprMax);
+    const next = this.nextDegrade();
+    const nd = this.dyn2.update(ms, this.perf.gpuMs, this.dpr, this.dprMax, floor, !!next);
+    if (nd === 'degrade' && next) {
+      // efeito caro primeiro, resolução por último: a imagem fica nítida e o quadro volta para o alvo
+      Object.assign(this.qDown, next[0]);
+      this.applyGraphics();
+      this.hud.toast(`FPS baixo: desliguei ${next[1]} (Configurações → Vídeo)`);
+    } else if (typeof nd === 'number' && Math.abs(nd - this.dpr) > 0.01) { this.dpr = nd; this.renderer.setPixelRatio(nd); this.resize(); }
   }
 
   /**
@@ -1613,6 +1638,11 @@ export class Game {
     if (c.slow / Math.max(1, c.n) > 0.25 && i > 0) {
       applyGfxPreset(g, order[i - 1]);
       this.hud.toast(`Desempenho baixo detectado: gráficos em "${({ low: 'Baixa', medium: 'Média', high: 'Alta', ultra: 'Muito alta' })[order[i - 1]]}" a partir da próxima partida`);
+    }
+    if (Object.keys(this.qDown).length && g.gAuto) {
+      // detecção automática: guarda os cortes que a qualidade dinâmica precisou fazer (a próxima partida já começa leve)
+      Object.assign(g, this.qDown);
+      g.gPreset = 'custom';
     }
     g.gAuto = false; // calibrado: não mexe mais
     saveSettings(g);

@@ -187,6 +187,20 @@ export function buildMapMesh(map: MapData, opts: { lite?: boolean } = {}): THREE
   return group;
 }
 
+const CHUNK = 20;
+const CHUNK_MIN_VERTS = 30000;
+/** Agrupa as peças pela célula (CHUNK × CHUNK m) do centro de cada uma. */
+function chunkGeometries(list: THREE.BufferGeometry[]): THREE.BufferGeometry[][] {
+  const cells = new Map<string, THREE.BufferGeometry[]>();
+  const box = new THREE.Box3(), c = new THREE.Vector3();
+  for (const g of list) {
+    box.setFromBufferAttribute(g.getAttribute('position') as THREE.BufferAttribute).getCenter(c);
+    const k = `${Math.floor(c.x / CHUNK)},${Math.floor(c.z / CHUNK)}`;
+    let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(g);
+  }
+  return [...cells.values()];
+}
+
 /** Letras dos bombsites pintadas no chão e placas de direção nas paredes. */
 function addSiteDecals(map: MapData, group: THREE.Group) {
   // letras dos bombsites
@@ -303,15 +317,21 @@ function buildRichMapMesh(map: MapData, lite: boolean): THREE.Group {
     mesh.userData.noCast = true;
     group.add(mesh);
   }
+  // Acabamentos grandes vão em pedaços de CHUNK m: a câmera e a caixa da sombra de perto descartam o que
+  // está fora de vista (com um bloco único a GPU desenhava o mapa inteiro duas vezes por quadro).
   for (const [f, list] of buckets) {
-    const merged = mergeGeometries(list.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
-    for (const g of list) g.dispose();
-    if (f !== 'emit') addBlankAO(merged);
-    const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
-    mesh.name = 'map-' + f;
-    mesh.matrixAutoUpdate = false;
-    if (f === 'emit') mesh.userData.noShadow = true;
-    group.add(mesh);
+    const verts = list.reduce((n, g) => n + g.getAttribute('position').count, 0);
+    for (const part of verts > CHUNK_MIN_VERTS ? chunkGeometries(list) : [list]) {
+      const merged = mergeGeometries(part.map((g) => { if (!g.getAttribute('normal')) g.computeVertexNormals(); return g; }), false)!;
+      for (const g of part) g.dispose();
+      if (f !== 'emit') addBlankAO(merged);
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, finishMaterial(f, lite));
+      mesh.name = 'map-' + f;
+      mesh.matrixAutoUpdate = false;
+      if (f === 'emit') mesh.userData.noShadow = true;
+      group.add(mesh);
+    }
   }
   addSiteDecals(map, group);
   group.add(buildSky(th.look!));

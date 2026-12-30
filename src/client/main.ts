@@ -604,7 +604,7 @@ menu.innerHTML = `
     <div class="sgroup"><h3>Vídeo avançado</h3>
       ${row('Predefinição global', sel('gPreset', [['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta'], ['ultra', 'Muito alta'], ['custom', 'Personalizada']]))}
       ${row('Escala de renderização', range('gScale', 0.5, 2, 0.05, 'pct'))}
-      ${row('Resolução dinâmica (reduz a escala se o FPS cair)', check('gDynRes'))}
+      ${row('Qualidade dinâmica (se o FPS cair, desliga primeiro os efeitos caros e só depois reduz a resolução, no mínimo 70%)', check('gDynRes'))}
       ${row(`Antialiasing (MSAA) ${NEXT}`, check('gMsaa'))}
       ${row('Qualidade das sombras', sel('gShadows', [['off', 'Desligadas'], ['low', 'Baixa'], ['medium', 'Média'], ['high', 'Alta (suaves)']]))}
       ${row(`Qualidade dos efeitos (partículas, marcas de tiro, fogo) ${NEXT}`, sel('gEffects', L3))}

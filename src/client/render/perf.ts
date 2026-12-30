@@ -181,11 +181,23 @@ export class DynRes {
   private probeWait = 6;
   private probing = 0; // >0: segundos restantes de observação depois de uma subida por sonda
   private probeFrom = 0;
+  /** conferência de uma descida: se o quadro não melhorou, a resolução não era o gargalo e volta */
+  private checking = 0;
+  private dropFrom = 0;
+  private dropAvg = 0;
+  /** >0: segundos sem tentar baixar a resolução (a última descida não adiantou) */
+  private ineffective = 0;
+  private cool = 0;
 
   constructor(public targetMs: number) {}
 
-  /** Retorna o novo pixelRatio, ou null se não muda. */
-  update(dtMs: number, gpuMs: number | null, cur: number, max: number, min = 0.5): number | null {
+  /**
+   * Retorna o novo pixelRatio, 'degrade' (o chamador deve desligar o próximo efeito caro) ou null.
+   * Ordem quando o quadro está lento: primeiro os efeitos (se `canDegrade`), depois a resolução até `min`.
+   * Sem medição de GPU (Brave, Firefox, Safari) a descida de resolução é conferida: se o quadro não
+   * melhorou pelo menos 6%, ela é desfeita, porque a imagem piorava sem ganho nenhum.
+   */
+  update(dtMs: number, gpuMs: number | null, cur: number, max: number, min = 0.7, canDegrade = false): number | 'degrade' | null {
     if (!(dtMs > 0 && dtMs < 250)) return null;
     this.avg = this.avg ? this.avg * 0.93 + dtMs * 0.07 : dtMs;
     this.t += dtMs / 1000;
@@ -193,6 +205,13 @@ export class DynRes {
     const step = this.t; this.t = 0;
     const T = this.targetMs;
     const slow = this.avg > T * 1.18 && (gpuMs === null || gpuMs > T * 0.8);
+    if (this.ineffective > 0) this.ineffective -= step;
+    if (this.cool > 0) this.cool -= step;
+    if (this.checking > 0) {
+      this.checking -= step;
+      if (this.checking > 0) return null;
+      if ((this.dropAvg - this.avg) / this.dropAvg < 0.06) { this.ineffective = 45; this.stable = 0; this.cool = 2; return this.dropFrom; }
+    }
     if (this.probing > 0) {
       this.probing -= step;
       if (slow) { this.probing = 0; this.probeWait = Math.min(60, this.probeWait * 2); this.stable = 0; return this.probeFrom; }
@@ -200,8 +219,13 @@ export class DynRes {
     }
     if (slow) {
       this.stable = 0;
+      if (this.cool > 0) return null;
+      if (canDegrade) { this.cool = 3; return 'degrade'; }
+      if (this.ineffective > 0 || cur <= min + 0.005) return null;
       const nd = Math.max(min, cur * 0.9);
-      return nd < cur - 0.005 ? nd : null;
+      if (nd >= cur - 0.005) return null;
+      this.dropFrom = cur; this.dropAvg = this.avg; this.checking = 2.5; this.cool = 1;
+      return nd;
     }
     if (cur >= max - 0.005) { this.stable = 0; return null; }
     if (gpuMs !== null) {
